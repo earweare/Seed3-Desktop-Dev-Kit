@@ -4,11 +4,13 @@
 #include "rings/dsp/strummer.h"
 #include <atomic>
 #include <cmath>
+#include <cstring>
+#include <new>
 #include "control.h"
 using namespace daisy;
 static desktop_devkit::Hardware hw;
-static rings::Part part;
-static rings::StringSynthPart peace;
+static rings::Part DSY_SDRAM_BSS part;
+static rings::StringSynthPart DSY_SDRAM_BSS peace;
 static rings::Strummer strummer;
 static uint16_t DSY_SDRAM_BSS rev1[32768], rev2[32768];
 static float input[24], odd[24], even[24];
@@ -59,4 +61,4 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  dac1.store(dac((state.tonic+state.note+state.fm-36.f)/12.f));dac2.store(dac(5.f*env));
  uint32_t mask=1u<<(page?scene.fx:scene.model);if(activeSlot>=0)mask|=1u<<(8+activeSlot);if(page)mask|=1u<<15;if(now%1000<100u*scene.poly)mask|=1u<<13;if(scene.mono)mask|=1u<<14;leds.store(mask);
 }
-int main(){hw.Init();hw.seed.SetAudioSampleRate(SaiHandle::Config::SampleRate::SAI_48KHZ);hw.seed.SetAudioBlockSize(24);for(auto &p:hw.pot)p.SetSampleRate(2000.f);for(auto &c:hw.cv)c.SetSampleRate(2000.f);hw.midi.StartReceive();part.Init(rev1);peace.Init(rev2);strummer.Init(.01f,2000.f);part.set_polyphony(1);peace.set_polyphony(1);for(int i=0;i<5;i++){bank[i]=scene;bank[i].model=i;}hw.seed.StartAudio(Audio);while(true){hw.midi.Listen();while(hw.midi.HasEvents()){auto e=hw.midi.PopEvent();int t=-1;switch(e.type){case NoteOn:t=0;break;case NoteOff:t=1;break;case PitchBend:t=2;break;case ControlChange:t=3;break;default:break;}if(t>=0)mq.push({uint8_t(t),uint8_t(e.channel),e.data[0],e.data[1]});}hw.SetDacOut(DacHandle::Channel::ONE,dac1.load());hw.SetDacOut(DacHandle::Channel::TWO,dac2.load());uint32_t m=leds.load();for(int i=0;i<16;i++)hw.SetLed(i,(m>>i)&1);hw.UpdateLeds();System::Delay(1);}}
+int main(){hw.Init();hw.seed.SetAudioSampleRate(SaiHandle::Config::SampleRate::SAI_48KHZ);hw.seed.SetAudioBlockSize(24);for(auto &p:hw.pot)p.SetSampleRate(2000.f);for(auto &c:hw.cv)c.SetSampleRate(2000.f);hw.midi.StartReceive();std::memset(static_cast<void*>(&part),0,sizeof(part));std::memset(static_cast<void*>(&peace),0,sizeof(peace));new (&part) rings::Part();new (&peace) rings::StringSynthPart();part.Init(rev1);peace.Init(rev2);strummer.Init(.01f,2000.f);part.set_polyphony(1);peace.set_polyphony(1);for(int i=0;i<5;i++){bank[i]=scene;bank[i].model=i;}hw.seed.StartAudio(Audio);while(true){hw.midi.Listen();while(hw.midi.HasEvents()){auto e=hw.midi.PopEvent();int t=-1;switch(e.type){case NoteOn:t=0;break;case NoteOff:t=1;break;case PitchBend:t=2;break;case ControlChange:t=3;break;default:break;}if(t>=0)mq.push({uint8_t(t),uint8_t(e.channel),e.data[0],e.data[1]});}hw.SetDacOut(DacHandle::Channel::ONE,dac1.load());hw.SetDacOut(DacHandle::Channel::TWO,dac2.load());uint32_t m=leds.load();for(int i=0;i<16;i++)hw.SetLed(i,(m>>i)&1);hw.UpdateLeds();System::Delay(1);}}
