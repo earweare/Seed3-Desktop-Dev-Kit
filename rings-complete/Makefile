@@ -1,5 +1,6 @@
-TARGET = Rings-Complete-0.2.0
+TARGET = Rings-Complete-0.3.0
 DEBUG = 0
+USE_FATFS = 1
 OPT = -O3
 APP_TYPE = BOOT_SRAM
 LIBDAISY_DIR ?= ../libDaisy
