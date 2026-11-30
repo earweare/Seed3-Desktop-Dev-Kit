@@ -2,7 +2,7 @@ name: Rings ARM build
 on:
   push:
     branches: [rings-complete-build]
-    paths: ['rings-complete/**']
+    paths: ['rings-complete/**', '.github/workflows/rings-build.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,4 +17,4 @@ jobs:
         with:
           name: Rings-Complete-ARM
           path: rings-complete/livraison/
-          retention-days: 1
+          retention-days: 30
