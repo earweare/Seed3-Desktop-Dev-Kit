@@ -7,6 +7,7 @@ git clone https://github.com/daisyaudio/libDaisy.git deps/libDaisy
 git -C deps/libDaisy submodule update --init --recursive
 git clone https://github.com/pichenettes/eurorack.git deps/eurorack
 git -C deps/eurorack submodule update --init stmlib
+python3 patch_peace.py
 for f in deps/eurorack/rings/dsp/*.cc deps/eurorack/rings/resources.cc deps/eurorack/stmlib/dsp/*.cc deps/eurorack/stmlib/utils/random.cc; do
   [[ -f "$f" ]] || continue
   name="${f#deps/eurorack/}"; name="${name//\//_}"; name="${name%.cc}.cpp"
