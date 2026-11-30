@@ -72,3 +72,53 @@ s=p.read_text()
 a="voice, performance_state, patch, frequency, filter_cutoff, size);"
 assert s.count(a)==3
 p.write_text(s.replace(a,"voice, performance_state, vp, frequency, filter_cutoff, size);"))
+
+edit("fx/reverb.h", [
+ ("    const float kap = diffusion_;", """    const float kap = diffusion_;
+    const float depth = desktop_mod_depth_;"""),
+ ("LFO_2, 50.0f, krt", "LFO_2, 50.0f * depth, krt"),
+ ("LFO_1, 40.0f, krt", "LFO_1, 40.0f * depth, krt"),
+ ("  inline void set_amount(float amount)", """  void SetDesktopMod(float hz, float depth) {
+    engine_.SetLFOFrequency(LFO_1, hz / 48000.0f);
+    engine_.SetLFOFrequency(LFO_2, hz * 0.6f / 48000.0f);
+    desktop_mod_depth_ = depth;
+  }
+  inline void set_amount(float amount)"""),
+ ("  float amount_;", "  float desktop_mod_depth_ = 1.0f;\n  float amount_;")
+])
+edit("string_synth_part.h", [
+ ("  void SetExternalOnly(bool enabled)", """  void SetDesktopFx(const float* params, bool enabled, bool freeze) {
+    desktop_fx_enabled_ = enabled;
+    desktop_freeze_ = freeze;
+    for (int i = 0; i < 8; ++i) desktop_fx_[i] = params[i];
+  }
+  void SetExternalOnly(bool enabled)"""),
+ ("  bool external_only_ = false;", """  bool external_only_ = false;
+  bool desktop_fx_enabled_ = false;
+  bool desktop_freeze_ = false;
+  float desktop_fx_[8]{};
+  float freeze_mix_ = 0.0f;""")
+])
+edit("string_synth_part.cc", [
+ ("      reverb_.Process(out, aux, size);", """      if (desktop_fx_enabled_) {
+        const float* p = desktop_fx_;
+        freeze_mix_ += 0.02f * ((desktop_freeze_ ? 1.0f : 0.0f) - freeze_mix_);
+        const float rt = 0.30f + 0.69f * (1.0f - (1.0f-p[0])*(1.0f-p[0]));
+        reverb_.set_time(rt + (0.999f-rt)*freeze_mix_);
+        reverb_.set_diffusion(0.10f+0.65f*p[1]);
+        const float lp = 0.04f+0.94f*(1.0f-p[2]);
+        reverb_.set_lp(lp+(0.999f-lp)*freeze_mix_);
+        reverb_.set_input_gain(0.4f*p[3]*(1.0f-freeze_mix_));
+        reverb_.SetDesktopMod(0.02f*powf(250.0f,p[4]),p[5]*(1.0f-freeze_mix_));
+        reverb_.set_amount(p[7]);
+      } else {
+        freeze_mix_ = 0.0f;
+        reverb_.SetDesktopMod(0.5f,1.0f);
+      }
+      reverb_.Process(out, aux, size);
+      if (desktop_fx_enabled_) for (size_t i=0;i<size;++i) {
+        float mid=0.5f*(out[i]+aux[i]);
+        float side=0.5f*(out[i]-aux[i])*desktop_fx_[6];
+        out[i]=mid+side;aux[i]=mid-side;
+      }""")
+])
