@@ -43,3 +43,32 @@ edit("string_synth_part.cc", [
   }
   if (clear_fx_) {""")
 ])
+
+edit("part.h", [
+ ("  inline bool bypass() const", """  void SetVoiceMemory(bool enabled) { voice_memory_ = enabled; }
+  inline bool bypass() const"""),
+ ("  bool bypass_;", """  bool voice_memory_ = false;
+  Patch voice_patch_[4]{};
+  bool voice_valid_[4]{};
+  bool bypass_;"""),
+ ("    dirty_ = true;\n  }\n  \n  inline ResonatorModel", """    if (active_voice_ >= polyphony_) active_voice_ = 0;
+    for (int32_t i = old_polyphony; i < polyphony_; ++i) voice_valid_[i] = false;
+    dirty_ = true;
+  }
+  
+  inline ResonatorModel""")
+])
+edit("part.cc", [
+ ("  note_[active_voice_] = note_filter_.note();", """  note_[active_voice_] = note_filter_.note();
+  if (performance_state.strum || !voice_valid_[active_voice_]) {
+    voice_patch_[active_voice_] = patch;
+    voice_valid_[active_voice_] = true;
+  }"""),
+ ("    float cutoff = patch.brightness * (2.0f - patch.brightness);", """    const Patch& vp = voice_memory_ && voice_valid_[voice] ? voice_patch_[voice] : patch;
+    float cutoff = vp.brightness * (2.0f - vp.brightness);"""),
+])
+p=root/"part.cc"
+s=p.read_text()
+a="voice, performance_state, patch, frequency, filter_cutoff, size);"
+assert s.count(a)==3
+p.write_text(s.replace(a,"voice, performance_state, vp, frequency, filter_cutoff, size);"))
