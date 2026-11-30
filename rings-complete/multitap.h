@@ -5,7 +5,7 @@
 struct Multitap {
  static constexpr int N=480004;
  float *l=nullptr,*r=nullptr;
- int w=0, xf=0, taps=8, oldTaps=8, holdLength=38400;
+ int w=0, xf=0, xfLength=4800, taps=8, oldTaps=8, holdLength=38400;
  bool wasHeld=false;
  float delays[8]{},old[8]{},pan[8]{},oldPan[8]{},phase=0,rate=.5f,depth=0,width=1,fb=.4f,mix=0,freeze=0;
  bool ping=false,reverse=false,oldReverse=false;
@@ -32,6 +32,7 @@ struct Multitap {
   bool update=!configured||dist!=cachedDist||rev!=cachedReverse||tempo!=cachedTempo;
   for(int i=0;i<8;i++)if(fabsf(p[i]-cached[i])>(i==3?.025f:.006f))update=true;
   if(update&&xf==0){
+  const bool first=!configured;
   for(int i=0;i<8;i++)cached[i]=p[i];cachedTempo=tempo;cachedDist=dist;cachedReverse=rev;configured=true;
   int count=1+int(p[3]*7.999f);float total=(tempo>0?tempo:.001f*powf(10000.f,p[0]))*48000.f;
   float target[8],tp[8];
@@ -41,7 +42,13 @@ struct Multitap {
    target[i]=floorf(fmaxf(2.f,fminf(float(N-3),total*u))+.5f);tp[i]=i%2?1.f:-1.f;
   }
   bool change=count!=taps||rev!=reverse;for(int i=0;i<count;i++)if(fabsf(target[i]-delays[i])>fmaxf(8.f,delays[i]*.008f))change=true;
-  if(change&&xf==0){for(int i=0;i<8;i++){old[i]=delays[i];oldPan[i]=pan[i];oldReversePhase[i]=reversePhase[i];delays[i]=target[i];pan[i]=tp[i];}oldTaps=taps;taps=count;oldReverse=reverse;reverse=rev;xf=960;}
+  if(change||first){
+   float displacement=0.f;for(int i=0;i<count;i++)displacement=fmaxf(displacement,fabsf(target[i]-delays[i]));
+   // 60–180 ms smooth transition; only two banks active at once.
+   xfLength=2880+int(5760.f*fminf(1.f,displacement/24000.f));
+   for(int i=0;i<8;i++){old[i]=delays[i];oldPan[i]=pan[i];oldReversePhase[i]=reversePhase[i];delays[i]=target[i];pan[i]=tp[i];}
+   oldTaps=taps;taps=count;oldReverse=reverse;reverse=rev;xf=first?0:xfLength;
+  }
   rate=.02f*powf(250.f,p[4]);depth=p[5]*.002f*48000.f;width=p[6];fb=.97f*p[1];
   }
   ping=pp;
@@ -73,7 +80,7 @@ struct Multitap {
   wasHeld=hold;
   freeze+=.0008f*((hold?1.f:0.f)-freeze);mix+=.002f*(targetMix-mix);
   float a,b;bank(delays,pan,taps,reverse,reversePhase,a,b);
-  if(xf){float x,y;bank(old,oldPan,oldTaps,oldReverse,oldReversePhase,x,y);float t=1.f-float(xf)/960.f;t=t*t*(3.f-2.f*t);a=x+(a-x)*t;b=y+(b-y)*t;--xf;}
+  if(xf){float x,y;bank(old,oldPan,oldTaps,oldReverse,oldReversePhase,x,y);float t=1.f-float(xf-1)/float(xfLength-1);t=t*t*t*(10.f+t*(-15.f+6.f*t));a=x+(a-x)*t;b=y+(b-y)*t;--xf;}
   float aa=a+(b-a)*pingBlend,bb=b+(a-b)*pingBlend;
   int capture=w-holdLength;if(capture<0)capture+=N;
   float loopL=l[capture],loopR=r[capture];
