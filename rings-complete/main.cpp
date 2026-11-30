@@ -26,7 +26,7 @@ struct Scene {float p[2][8]; int model, poly, fx, mono; float ext[8]; int excite
 static Scene scene={{{.5f,.5f,.5f,.6f,.5f,.5f,1.f,.7f},{.5f,.5f,.5f,0.f,0.f,.5f,1.f,0.f}},0,1,0,0};
 static Exciter exc; static Modulator mods[4];
 static MidiQueue mq; static MidiState midi; static std::atomic<unsigned> dac1{0},dac2{0};
-static float env=0; static float pendingVelocity=1.f; static int cvTarget=0; static bool cvEnabled=false; static float cvZero=0;
+static float env=0; static float pendingVelocity=1.f; static int cvTarget=0; static bool cvEnabled=true; static float cvZero=0;
 static CpuLoadMeter cpu; static std::atomic<bool> overload{false};
 struct Saved {Scene scene; int target, channel; bool enabled; float zero;};
 static Saved bank[5]; static Saved sdSnapshot; static std::atomic<int> sdRequest{0},sdResult{0}; static bool sdReady=false; static SdmmcHandler sdmmc; static FatFSInterface fs; static FIL file; static bool pickupReset=true; static bool prev[16]={}, armed[8]={}; static float last[8]={};
@@ -58,7 +58,7 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  if(page==3&&edge[7]&&(scene.fx==2||scene.fx==5)){freezeFx=!freezeFx;scene.editReverb[scene.fx==5?1:0]=true;}
  if(edge[13]){if(page==3){if(isReverb(scene.fx))scene.editReverb[scene.fx==5?1:0]=!scene.editReverb[scene.fx==5?1:0];freezeFx=false;}else if(page==2)scene.memory=!scene.memory;else if(page==1)cvEnabled=!cvEnabled;else scene.poly=scene.poly%4+1;}
  if(edge[14]){if(page==3){freezeFx=false;}else if(page==2)scene.source=(scene.source+1)%6;else if(page==1){cvTarget=(cvTarget+1)%6;if(cvTarget==5){scene.p[1][2]=1.f;rebase();}}else scene.mono=!scene.mono;}
- if(page==1&&edge[6])cvZero=hw.cv[0].Value();
+ if(page==1&&edge[6]){cvZero=hw.cv[0].Value();cvEnabled=true;}
  if(page==1&&edge[7]){midi.panic();midi.channel=(midi.channel+1)%17;}
  uint32_t now=System::GetNow();
  for(int i=0;i<5;i++){int j=i+8;if(page>=2|| (i<=1&&b[15])||(i==1&&suppressPreset10)){stored[i]=true;continue;}if(edge[j]){pressAt[i]=now;stored[i]=false;}if(b[j]&&!stored[i]&&now-pressAt[i]>=1000){bank[i]={scene,cvTarget,midi.channel,cvEnabled,cvZero};// Recovery build: RAM presets only; SD initialization intentionally disabled.
@@ -72,7 +72,7 @@ stored[i]=true;activeSlot=i;}if(!b[j]&&prev[j]&&!stored[i]){scene=bank[i].scene;
  float mod=hw.cv[1].Value()*(2.f*s[2]-1.f); float pitchMod=0;
  switch(cvTarget){case 0:patch.structure=clip(patch.structure+mod);break;case 1:patch.brightness=clip(patch.brightness+mod);break;case 2:patch.damping=clip(patch.damping+mod);break;case 3:patch.position=clip(patch.position+mod);break;case 4:pitchMod=12.f*mod;break;}
  positionSmooth += .015f*(patch.position-positionSmooth);patch.position=clip(positionSmooth);
- rings::PerformanceState state{};state.tonic=36.f+60.f*p[0]+fineTune(s[0]);state.note=(midi.active?midi.note-60.f:0.f)+(cvEnabled?cvpitch(hw.cv[0].Value(),cvZero,0.9f+0.2f*s[1]):0.f);state.fm=midi.bend+pitchMod;state.chord=int(clip(patch.structure)*10.999f);state.velocity=cvTarget==5?clip(1.f-s[2]+s[2]*clip(hw.cv[1].Value())):(midiTrigger?midi.velocity:1.f);state.internal_exciter=!external&&scene.exciter==0;state.internal_note=true;state.internal_strum=automatic&&external&&!trigger;
+ rings::PerformanceState state{};state.tonic=36.f+60.f*p[0]+fineTune(s[0]);state.note=cvEnabled?cvpitch(hw.cv[0].Value(),cvZero,0.9f+0.2f*s[1]):(midi.active?midi.note-60.f:0.f);state.fm=(cvEnabled?0.f:midi.bend)+pitchMod;state.chord=int(clip(patch.structure)*10.999f);state.velocity=cvTarget==5?clip(1.f-s[2]+s[2]*clip(hw.cv[1].Value())):(midiTrigger?midi.velocity:1.f);state.internal_exciter=!external&&scene.exciter==0;state.internal_note=!cvEnabled;state.internal_strum=automatic&&external&&!trigger&&!cvEnabled;
  if(appliedModel!=scene.model||appliedPoly!=scene.poly||appliedFx!=scene.fx)changing=true;
  if(changing&&trigger){pendingTrigger=true;pendingVelocity=state.velocity;trigger=false;}
  const float targetGain=audioTaper(p[7]);
