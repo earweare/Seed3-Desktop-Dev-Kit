@@ -79,8 +79,8 @@ edit("fx/reverb.h", [
  ("LFO_2, 50.0f, krt", "LFO_2, 50.0f * depth, krt"),
  ("LFO_1, 40.0f, krt", "LFO_1, 40.0f * depth, krt"),
  ("  inline void set_amount(float amount)", """  void SetDesktopMod(float hz, float depth) {
-    engine_.SetLFOFrequency(LFO_1, hz / 48000.0f);
-    engine_.SetLFOFrequency(LFO_2, hz * 0.6f / 48000.0f);
+    engine_.SetDesktopLFOFrequency(LFO_1, hz / 48000.0f);
+    engine_.SetDesktopLFOFrequency(LFO_2, hz * 0.6f / 48000.0f);
     desktop_mod_depth_ = depth;
   }
   inline void set_amount(float amount)"""),
@@ -110,7 +110,7 @@ edit("string_synth_part.cc", [
         reverb_.set_lp(lp+(0.999f-lp)*freeze_mix_);
         reverb_.set_input_gain(0.4f*p[3]*(1.0f-freeze_mix_));
         reverb_.SetDesktopMod(0.02f*powf(250.0f,p[4]),p[5]*(1.0f-freeze_mix_));
-        reverb_.set_amount(p[7]);
+        reverb_.set_amount(external_only_ ? 1.0f : p[7]);
       } else {
         freeze_mix_ = 0.0f;
         reverb_.SetDesktopMod(0.5f,1.0f);
@@ -121,4 +121,25 @@ edit("string_synth_part.cc", [
         float side=0.5f*(out[i]-aux[i])*desktop_fx_[6];
         out[i]=mid+side;aux[i]=mid-side;
       }""")
+])
+
+edit("fx/fx_engine.h", [
+ ("  inline void Start(Context* c) {", """  void SetDesktopLFOFrequency(LFOIndex index, float frequency) {
+    desktop_lfo_[index] = true;
+    desktop_step_[index] = frequency * 32.0f;
+  }
+  inline void Start(Context* c) {"""),
+ ("      c->lfo_value_[1] = lfo_[1].value();\n    }", """      c->lfo_value_[1] = lfo_[1].value();
+    }
+    for (int i=0;i<2;++i) if (desktop_lfo_[i]) {
+      if ((write_ptr_ & 31) == 0) {
+        desktop_phase_[i] += desktop_step_[i];
+        if (desktop_phase_[i] >= 1.0f) desktop_phase_[i] -= 1.0f;
+        desktop_value_[i] = cosf(6.283185307f * desktop_phase_[i]);
+      }
+      c->lfo_value_[i] = desktop_value_[i];
+    }"""),
+ ("  stmlib::CosineOscillator lfo_[2];", """  stmlib::CosineOscillator lfo_[2];
+  bool desktop_lfo_[2]{};
+  float desktop_step_[2]{}, desktop_phase_[2]{}, desktop_value_[2]{1.0f,1.0f};""")
 ])
