@@ -188,3 +188,28 @@ edit("part.cc", [
         const float pickup = strings ? 0.85f : 1.0f;
         destination[i] += (out_buffer_[i] - pickup * aux_buffer_[i]) * desktop_velocity_[voice];""")
 ])
+
+# Desktop Damping: dry short attacks at zero, continuous long tails, hold at max.
+edit("part.cc", [
+ ("      damping = 0.7f + patch.damping * 0.27f;", "      damping = patch.damping;"),
+ ("s.set_damping(damping + string_index * (0.95f - damping));", "s.set_damping(damping >= 0.999f ? 1.0f : damping + string_index * 0.12f * damping * (1.0f - damping));"),
+ ("reverb_.set_amount(0.1f + patch.damping * 0.5f);", "reverb_.set_amount(0.6f * patch.damping);")
+])
+edit("string.cc", [
+ ("float rt60 = 0.07f * SemitonesToRatio(lf_damping * 96.0f) * kSampleRate;", "float rt60 = 0.015f * powf(1600.0f, lf_damping) * kSampleRate;")
+])
+edit("fm_voice.cc", [
+ ("float amplitude_rt60 = 0.1f * SemitonesToRatio(damping_ * 96.0f) * kSampleRate;", "float amplitude_rt60 = 0.015f * powf(2000.0f, damping_) * kSampleRate;"),
+ ("float brightness_rt60 = 0.1f * SemitonesToRatio(damping_ * 84.0f) * kSampleRate;", "float brightness_rt60 = 0.015f * powf(1000.0f, damping_) * kSampleRate;")
+])
+edit("string_synth_part.cc", [
+ ("float decay_time = SemitonesToRatio(decay * 84.0f) * 0.180f * period;", "float decay_time = 0.015f * powf(2000.0f, decay) * period;"),
+ ("float decay_rate = 1.0f / decay_time;", "float hold = fmaxf(0.0f, (shape - 0.95f) * 20.0f);\n  float decay_rate = (1.0f - hold) / decay_time;")
+])
+edit("resonator.cc", [
+ ("  float brightness_attenuation = 1.0f - structure_;", """  // Extend modal decay near the endpoint without an unstable lossless SVF.
+  float sustain = fmaxf(0.0f, (damping_ - 0.95f) * 20.0f);
+  q *= (0.25f + 0.75f * damping_) * (1.0f + 99.0f * sustain * sustain);
+  float brightness_attenuation = 1.0f - structure_;"""),
+ ("  float q_loss_damping_rate =", "  q_loss += sustain * (1.0f - q_loss);\n  float q_loss_damping_rate =")
+])
