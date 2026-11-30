@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 root="$PWD"
+# Run host regression before spending time on the ARM build.
+g++ -std=c++14 -O2 -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer test_multitap.cpp -o /tmp/rings-test-multitap
+/tmp/rings-test-multitap
 mkdir -p deps vendor_cpp
 git clone https://github.com/daisyaudio/libDaisy.git deps/libDaisy
 git -C deps/libDaisy submodule update --init --recursive
