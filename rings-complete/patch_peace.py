@@ -115,6 +115,8 @@ edit("string_synth_part.cc", [
         freeze_mix_ = 0.0f;
         reverb_.SetDesktopMod(0.5f,1.0f);
       }
+      // Mix is independent of original/custom parameter mode. External routing mixes once in main.
+      reverb_.set_amount(external_only_ ? 1.0f : desktop_fx_[7]);
       reverb_.Process(out, aux, size);
       if (desktop_fx_enabled_) for (size_t i=0;i<size;++i) {
         float mid=0.5f*(out[i]+aux[i]);
