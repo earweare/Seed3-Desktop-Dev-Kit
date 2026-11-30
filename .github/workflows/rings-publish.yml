@@ -16,9 +16,9 @@ jobs:
     steps:
       - name: Retrieve exact successful build
         run: |
-          gh run download 46324605944 --name Rings-Complete-ARM --dir livraison
+          gh run download 46391541038 --name Rings-Complete-ARM --dir livraison
           cd livraison
           sha256sum -c SHA256.txt
       - name: Publish permanent firmware release
         run: |
-          gh release create rings-complete-0.2.0-correctif livraison/* --target 47efb66b98d7009edbc1ef17dcb933282ecb5a7e --title "RINGS COMPLETE 0.2.0 — correctif" --notes "ARM build 46324605944 verified. Seven original Rings engines, MIDI sustain, CV, improved pickup and presets, CPU indicator. Hardware validation pending. Presets are volatile." --prerelease
+          gh release create rings-complete-extended livraison/* --target 776fce69151bbbc97e87cb760803cfea7a7da83c --title "RINGS COMPLETE Extended" --notes "ARM build 46391541038 verified. Seven engines, independent Peace attack and drone, six shared FX, logarithmic output. MIDI and CV. Hardware validation pending. Presets are volatile." --prerelease
