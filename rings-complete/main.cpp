@@ -39,6 +39,16 @@ static float mixSmooth[2]{.35f,.35f};
 static bool isReverb(int fx){return fx==2||fx==5;}
 static float& effectMix(){return isReverb(scene.fx)?scene.reverb[scene.fx==5?1:0][7]:scene.p[1][7];}
 static void setEffectMix(float x){effectMix()=clip(x);}
+// Physical mapping only; scene storage and MIDI parameter addresses remain unchanged.
+static int physicalIndex(int pg,int i){
+ // Performance: VR6 output, VR8 input. SHIFT: VR6 global mix, VR8 FX character.
+ // EXT: VR5 damping modulation, VR8 modulation smoothing.
+ // REVERB: VR4 FX mix, VR8 injection.
+ if(pg==0||pg==1){if(i==5)return 7;if(i==7)return 5;}
+ if(pg==2){if(i==4)return 7;if(i==7)return 4;}
+ if(pg==3){if(i==3)return 7;if(i==7)return 3;}
+ return i;
+}
 static void rebase(){for(auto &a:armed)a=false;pickupReset=true;}
 static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size_t n){
  cpu.OnBlockStart(); hw.UpdateAllControls(); bool b[16], edge[16]; float pot[8];
@@ -54,7 +64,7 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  if(reverbPage&&edge[15]){reverbPage=false;suppressShift=true;edge[15]=false;}
  if(!reverbPage&&!suppressShift&&b[15]&&edge[9]){reverbPage=true;suppressPreset10=true;stored[1]=true; if(scene.fx!=2&&scene.fx!=5){scene.fx=2;freezeFx=false;}}
  int pg=reverbPage?3:((b[15]&&!suppressShift)?(b[8]?2:1):0); if(pg!=page){page=pg;rebase();}
- for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());int rv=scene.fx==5?1:0; float &v=page==3?scene.reverb[rv][i]:(page==2?scene.ext[i]:((page==0&&i==6)?effectMix():((page==1&&i==7)?scene.p[0][6]:scene.p[page][i])));if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i]){float next=pot[i]<.005f?0.f:(pot[i]>.995f?1.f:pot[i]);if(page!=3||(scene.fx==2||scene.fx==5)){if(page==3&&i<7&&fabsf(next-v)>.001f)scene.editReverb[rv]=true;v=next;}}last[i]=pot[i];}pickupReset=false;
+ for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());int rv=scene.fx==5?1:0; int k=physicalIndex(page,i);float &v=page==3?scene.reverb[rv][k]:(page==2?scene.ext[k]:((page==0&&k==6)?effectMix():((page==1&&k==7)?scene.p[0][6]:scene.p[page][k])));if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i]){float next=pot[i]<.005f?0.f:(pot[i]>.995f?1.f:pot[i]);if(i==7&&fabsf(next-v)<.015f)next=v;if(page!=3||(scene.fx==2||scene.fx==5)){if(page==3&&k<7&&fabsf(next-v)>.001f)scene.editReverb[rv]=true;v=next;}}last[i]=pot[i];}pickupReset=false;
  for(int i=0;i<7;++i)if(edge[i]){if(page==2)scene.exciter=i;else if((page==1&&i<6)||(page==3&&(i==2||i==5))){if(scene.fx!=i){freezeFx=false;scene.fx=i;rebase();}}else if(!page)scene.model=i;}
  if(page==3&&edge[7]&&(scene.fx==2||scene.fx==5)){freezeFx=!freezeFx;scene.editReverb[scene.fx==5?1:0]=true;}
  if(edge[13]){if(page==3){if(isReverb(scene.fx))scene.editReverb[scene.fx==5?1:0]=!scene.editReverb[scene.fx==5?1:0];freezeFx=false;}else if(page==2)scene.memory=!scene.memory;else if(page==1)cvEnabled=!cvEnabled;else scene.poly=scene.poly%4+1;}
