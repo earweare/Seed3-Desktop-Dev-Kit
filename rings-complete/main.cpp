@@ -34,7 +34,7 @@ static uint32_t pressAt[5]={}; static bool stored[5]={}; static int page=0, acti
 static std::atomic<uint32_t> leds{0}; static float gain=0, wet=0, width=1, fade=1; static bool changing=false; static bool pendingTrigger=false; static float fxBlend=0.f; static bool freezeFx=false; static bool reverbPage=false; static bool suppressPreset10=false; static bool suppressShift=false; static float positionSmooth=.5f;
 static float clip(float x){return fmaxf(0.f,fminf(1.f,x));}
 static float fineTune(float x){float d=2.f*x-1.f;return fabsf(d)<.025f?0.f:copysignf((fabsf(d)-.025f)/.975f,d);}
-static float audioTaper(float x){x=clip(x);return (powf(10.f,3.f*x)-1.f)/999.f;}
+static float audioTaper(float x){x=clip(x);return x*x;}
 static void rebase(){for(auto &a:armed)a=false;pickupReset=true;}
 static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size_t n){
  cpu.OnBlockStart(); hw.UpdateAllControls(); bool b[16], edge[16]; float pot[8];
@@ -77,7 +77,7 @@ stored[i]=true;activeSlot=i;}if(!b[j]&&prev[j]&&!stored[i]){scene=bank[i].scene;
  if(changing&&fade<=.001f){const bool enteringPeace=scene.model==6&&appliedModel!=6;if(scene.model<6)part.set_model(static_cast<rings::ResonatorModel>(scene.model));if(appliedPoly!=scene.poly){part.set_polyphony(scene.poly);peace.set_polyphony(scene.poly);}peace.set_fx(static_cast<rings::FxType>(scene.fx));appliedModel=scene.model;appliedPoly=scene.poly;appliedFx=scene.fx;changing=false;trigger=trigger||pendingTrigger||enteringPeace;pendingTrigger=false;}
  state.strum=trigger; if(trigger)exc.trigger(midi.active?midi.velocity:1.f);const bool explicitTrigger=trigger; if(trigger)state.internal_strum=false; trigger=false;
  for(size_t i=0;i<count;i++){float l=in[0][offset+i],r=in[1][offset+i];input[i]=external?((left&&!right)?l:((right&&!left)?r:.5f*(l+r)))*2.f*p[5]:0.f;}
- if(!external&&scene.exciter&&appliedModel<6){float hz=440.f*powf(2.f,(state.tonic+state.note+state.fm-69.f)/12.f);for(size_t i=0;i<count;i++)input[i]=exc.process(scene.exciter,scene.ext[0],scene.ext[1],hz,midi.count>0)*scene.ext[2];}
+ if(!external&&scene.exciter&&appliedModel<6){float hz=440.f*powf(2.f,(state.tonic+state.note+state.fm-69.f)/12.f);exc.control(scene.ext[0],scene.ext[1],hz);const bool held=midi.count>0||hw.gate_in[0].State()||hw.gate_in[1].State()||(!page&&b[7]);for(size_t i=0;i<count;i++)input[i]=exc.process(scene.exciter,held)*scene.ext[2];}
  for(size_t i=count;i<24;i++)input[i]=0;
  int rvi=appliedFx==5?1:0;bool rvActive=(appliedFx==2||appliedFx==5)&&scene.editReverb[rvi];peace.SetDesktopFx(scene.reverb[rvi],rvActive,freezeFx&&rvActive);
  if(appliedModel==6){fxBlend=0.f;peace.SetExternalOnly(false);peace.SetDesktopEnvelope(s[3],s[4]);strummer.Process(nullptr,24,&state);if(explicitTrigger)state.strum=true;peace.Process(state,patch,input,odd,even,24);}else{strummer.Process(input,24,&state);if(explicitTrigger)state.strum=true;part.SetVoiceMemory(scene.memory!=0);part.Process(state,patch,input,odd,even,24);const float extraMix=rvActive?scene.reverb[rvi][7]:s[7];if(extraMix>0.f||fxBlend>.0001f||freezeFx){peace.SetExternalOnly(true);rings::Patch fxPatch=patch;fxPatch.position=s[5];for(size_t i=0;i<24;i++)fxInput[i]=.5f*(odd[i]+even[i]);peace.Process(state,fxPatch,fxInput,fxL,fxR,24);for(size_t i=0;i<24;i++){fxBlend+=.002f*(extraMix-fxBlend);odd[i]+=(fxL[i]-odd[i])*fxBlend;even[i]+=(-fxR[i]-even[i])*fxBlend;}}else{fxBlend=0.f;}}
