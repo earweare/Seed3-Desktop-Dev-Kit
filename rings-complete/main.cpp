@@ -35,9 +35,10 @@ static std::atomic<uint32_t> leds{0}; static float gain=0, wet=0, width=1, fade=
 static float clip(float x){return fmaxf(0.f,fminf(1.f,x));}
 static float fineTune(float x){float d=2.f*x-1.f;return fabsf(d)<.025f?0.f:copysignf((fabsf(d)-.025f)/.975f,d);}
 static float audioTaper(float x){x=clip(x);return x*x;}
+static float mixSmooth[2]{.35f,.35f};
 static bool isReverb(int fx){return fx==2||fx==5;}
 static float& effectMix(){return isReverb(scene.fx)?scene.reverb[scene.fx==5?1:0][7]:scene.p[1][7];}
-static void setEffectMix(float x){effectMix()=clip(x);if(isReverb(scene.fx))scene.editReverb[scene.fx==5?1:0]=true;}
+static void setEffectMix(float x){effectMix()=clip(x);}
 static void rebase(){for(auto &a:armed)a=false;pickupReset=true;}
 static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size_t n){
  cpu.OnBlockStart(); hw.UpdateAllControls(); bool b[16], edge[16]; float pot[8];
@@ -53,7 +54,7 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  if(reverbPage&&edge[15]){reverbPage=false;suppressShift=true;edge[15]=false;}
  if(!reverbPage&&!suppressShift&&b[15]&&edge[9]){reverbPage=true;suppressPreset10=true;stored[1]=true; if(scene.fx!=2&&scene.fx!=5){scene.fx=2;freezeFx=false;}}
  int pg=reverbPage?3:((b[15]&&!suppressShift)?(b[8]?2:1):0); if(pg!=page){page=pg;rebase();}
- for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());int rv=scene.fx==5?1:0; float &v=page==3?scene.reverb[rv][i]:(page==2?scene.ext[i]:((page==0&&i==6)?effectMix():((page==1&&i==7)?scene.p[0][6]:scene.p[page][i])));if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i]){float next=pot[i]<.005f?0.f:(pot[i]>.995f?1.f:pot[i]);if(page!=3||(scene.fx==2||scene.fx==5)){if((page==3||(page==0&&i==6&&isReverb(scene.fx)))&&fabsf(next-v)>.001f)scene.editReverb[rv]=true;v=next;}}last[i]=pot[i];}pickupReset=false;
+ for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());int rv=scene.fx==5?1:0; float &v=page==3?scene.reverb[rv][i]:(page==2?scene.ext[i]:((page==0&&i==6)?effectMix():((page==1&&i==7)?scene.p[0][6]:scene.p[page][i])));if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i]){float next=pot[i]<.005f?0.f:(pot[i]>.995f?1.f:pot[i]);if(page!=3||(scene.fx==2||scene.fx==5)){if(page==3&&i<7&&fabsf(next-v)>.001f)scene.editReverb[rv]=true;v=next;}}last[i]=pot[i];}pickupReset=false;
  for(int i=0;i<7;++i)if(edge[i]){if(page==2)scene.exciter=i;else if((page==1&&i<6)||(page==3&&(i==2||i==5))){if(scene.fx!=i){freezeFx=false;scene.fx=i;rebase();}}else if(!page)scene.model=i;}
  if(page==3&&edge[7]&&(scene.fx==2||scene.fx==5)){freezeFx=!freezeFx;scene.editReverb[scene.fx==5?1:0]=true;}
  if(edge[13]){if(page==3){if(isReverb(scene.fx))scene.editReverb[scene.fx==5?1:0]=!scene.editReverb[scene.fx==5?1:0];freezeFx=false;}else if(page==2)scene.memory=!scene.memory;else if(page==1)cvEnabled=!cvEnabled;else scene.poly=scene.poly%4+1;}
@@ -82,8 +83,8 @@ stored[i]=true;activeSlot=i;}if(!b[j]&&prev[j]&&!stored[i]){scene=bank[i].scene;
  for(size_t i=0;i<count;i++){float l=in[0][offset+i],r=in[1][offset+i];input[i]=external?((left&&!right)?l:((right&&!left)?r:.5f*(l+r)))*2.f*p[5]:0.f;}
  if(!external&&scene.exciter&&appliedModel<6){float hz=440.f*powf(2.f,(state.tonic+state.note+state.fm-69.f)/12.f);exc.control(scene.ext[0],scene.ext[1],hz);const bool held=midi.count>0||hw.gate_in[0].State()||hw.gate_in[1].State()||(!page&&b[7]);for(size_t i=0;i<count;i++)input[i]=exc.process(scene.exciter,held)*scene.ext[2];}
  for(size_t i=count;i<24;i++)input[i]=0;
- int rvi=appliedFx==5?1:0;bool rvActive=isReverb(appliedFx)&&scene.editReverb[rvi];peace.SetDesktopFx(scene.reverb[rvi],rvActive,freezeFx&&rvActive);
- if(appliedModel==6){fxBlend=0.f;peace.SetExternalOnly(false);peace.SetDesktopEnvelope(s[3],s[4]);strummer.Process(nullptr,24,&state);if(explicitTrigger)state.strum=true;peace.Process(state,patch,input,odd,even,24);}else{strummer.Process(input,24,&state);if(explicitTrigger)state.strum=true;part.SetVoiceMemory(scene.memory!=0);part.Process(state,patch,input,odd,even,24);const float extraMix=isReverb(appliedFx)?scene.reverb[rvi][7]:s[7];if(extraMix>0.f||fxBlend>.0001f||freezeFx){peace.SetExternalOnly(true);rings::Patch fxPatch=patch;fxPatch.position=s[5];for(size_t i=0;i<24;i++)fxInput[i]=.5f*(odd[i]+even[i]);peace.Process(state,fxPatch,fxInput,fxL,fxR,24);for(size_t i=0;i<24;i++){fxBlend+=.002f*(extraMix-fxBlend);odd[i]+=(fxL[i]-odd[i])*fxBlend;even[i]+=(-fxR[i]-even[i])*fxBlend;}}else{fxBlend=0.f;}}
+ int rvi=appliedFx==5?1:0;bool rvActive=isReverb(appliedFx)&&scene.editReverb[rvi];float rvParams[8];for(int i=0;i<8;i++)rvParams[i]=scene.reverb[rvi][i];mixSmooth[rvi]+=.04f*(rvParams[7]-mixSmooth[rvi]);rvParams[7]=mixSmooth[rvi];peace.SetDesktopFx(rvParams,rvActive,freezeFx&&rvActive);
+ if(appliedModel==6){fxBlend=0.f;peace.SetExternalOnly(false);peace.SetDesktopEnvelope(s[3],s[4]);strummer.Process(nullptr,24,&state);if(explicitTrigger)state.strum=true;peace.Process(state,patch,input,odd,even,24);}else{strummer.Process(input,24,&state);if(explicitTrigger)state.strum=true;part.SetVoiceMemory(scene.memory!=0);part.Process(state,patch,input,odd,even,24);const float extraMix=isReverb(appliedFx)?rvParams[7]:s[7];if(extraMix>0.f||fxBlend>.0001f||freezeFx){peace.SetExternalOnly(true);rings::Patch fxPatch=patch;fxPatch.position=s[5];for(size_t i=0;i<24;i++)fxInput[i]=.5f*(odd[i]+even[i]);peace.Process(state,fxPatch,fxInput,fxL,fxR,24);for(size_t i=0;i<24;i++){fxBlend+=.002f*(extraMix-fxBlend);odd[i]+=(fxL[i]-odd[i])*fxBlend;even[i]+=(-fxR[i]-even[i])*fxBlend;}}else{fxBlend=0.f;}}
  for(size_t i=0;i<count;i++){fade=clip(fade+(changing?-.004f:.004f));gain+=.002f*(targetGain-gain);wet+=.002f*((hw.tog_sw17.Pressed()?0.f:p[6])-wet);width+=.002f*((scene.mono?0.f:s[6])-width);env+=((fabsf(odd[i])+fabsf(even[i]))*.5f-env)*.002f;float mid=.5f*(odd[i]+even[i]),side=.5f*(odd[i]-even[i])*width;out[0][offset+i]=gain*((1-wet)*in[0][offset+i]+wet*fade*(mid+side));out[1][offset+i]=gain*((1-wet)*in[1][offset+i]+wet*fade*(mid-side));}
  }
  dac1.store(dac((state.tonic+state.note+state.fm-36.f)/12.f));dac2.store(dac(5.f*env));
