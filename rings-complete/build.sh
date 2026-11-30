@@ -15,8 +15,8 @@ for f in deps/eurorack/rings/dsp/*.cc deps/eurorack/rings/resources.cc deps/euro
 done
 make -C deps/libDaisy -j4
 make -j4 LIBDAISY_DIR="$root/deps/libDaisy" EURORACK="$root/deps/eurorack"
-test -s build/Rings-Complete-0.2.0.bin
+test -s build/Rings-Complete-0.3.0.bin
 mkdir -p livraison
-cp build/Rings-Complete-0.2.0.bin livraison/
+cp build/Rings-Complete-0.3.0.bin livraison/
 { arm-none-eabi-g++ --version; git -C deps/libDaisy rev-parse HEAD; git -C deps/eurorack rev-parse HEAD; git -C deps/eurorack/stmlib rev-parse HEAD; } > livraison/BUILD.txt
 ( cd livraison; sha256sum *.bin > SHA256.txt )
