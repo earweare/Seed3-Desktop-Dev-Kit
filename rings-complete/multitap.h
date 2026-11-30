@@ -10,6 +10,7 @@ struct Multitap {
  float delays[8]{},old[8]{},pan[8]{},oldPan[8]{},phase=0,rate=.5f,depth=0,width=1,fb=.4f,mix=0,freeze=0;
  bool ping=false,reverse=false,oldReverse=false;
  int distribution=0;
+ float cached[8]{}; float cachedTempo=-1.f; int cachedDist=-1; bool cachedReverse=false; bool configured=false;
  float modOffset[8]{},modStep[8]{},reversePhase[8]{},oldReversePhase[8]{};
  float smoothDepth=0.f,smoothWidth=1.f,smoothFb=.4f,pingBlend=0.f;
  float read(const float* b,float d) const {
@@ -17,6 +18,10 @@ struct Multitap {
  }
  void Init(float* a,float* b){l=a;r=b;std::fill(l,l+N,0.f);std::fill(r,r+N,0.f);for(int i=0;i<8;i++){delays[i]=old[i]=4800.f*(i+1);pan[i]=oldPan[i]=i%2?1.f:-1.f;}}
  void Control(const float* p,int dist,bool pp,bool rev,float tempo){
+  bool update=!configured||dist!=cachedDist||rev!=cachedReverse||tempo!=cachedTempo;
+  for(int i=0;i<8;i++)if(fabsf(p[i]-cached[i])>(i==3?.025f:.006f))update=true;
+  if(update&&xf==0){
+  for(int i=0;i<8;i++)cached[i]=p[i];cachedTempo=tempo;cachedDist=dist;cachedReverse=rev;configured=true;
   int count=1+int(p[3]*7.999f);float total=(tempo>0?tempo:.001f*powf(10000.f,p[0]))*48000.f;
   float target[8],tp[8];
   for(int i=0;i<8;i++){float u=float(i+1)/count;u=fminf(u,1.f);float exponent=.55f+2.45f*p[2];
@@ -26,9 +31,11 @@ struct Multitap {
   }
   bool change=count!=taps||rev!=reverse;for(int i=0;i<count;i++)if(fabsf(target[i]-delays[i])>fmaxf(8.f,delays[i]*.008f))change=true;
   if(change&&xf==0){for(int i=0;i<8;i++){old[i]=delays[i];oldPan[i]=pan[i];oldReversePhase[i]=reversePhase[i];delays[i]=target[i];pan[i]=tp[i];}oldTaps=taps;taps=count;oldReverse=reverse;reverse=rev;xf=960;}
-  ping=pp;rate=.02f*powf(250.f,p[4]);depth=p[5]*.002f*48000.f;width=p[6];fb=.97f*p[1];
+  rate=.02f*powf(250.f,p[4]);depth=p[5]*.002f*48000.f;width=p[6];fb=.97f*p[1];
+  }
+  ping=pp;
   smoothDepth+=.025f*(depth-smoothDepth);
-  for(int i=0;i<8;i++){float target=smoothDepth*sinf(6.2831853f*(phase+rate*24.f/48000.f+float(i)/8.f));modStep[i]=(target-modOffset[i])/24.f;}
+  if(depth==0.f&&smoothDepth<.0001f){smoothDepth=0.f;for(int i=0;i<8;i++){modStep[i]=-modOffset[i]/24.f;}}else for(int i=0;i<8;i++){float target=smoothDepth*sinf(6.2831853f*(phase+rate*24.f/48000.f+float(i)/8.f));modStep[i]=(target-modOffset[i])/24.f;}
  }
  void bank(const float* d,const float* pn,int count,bool rev,float* rp,float &a,float &b){
   a=b=0;for(int i=0;i<count;i++){float delay=d[i]+modOffset[i];
