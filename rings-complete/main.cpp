@@ -33,7 +33,7 @@ static MidiQueue mq; static MidiState midi; static std::atomic<unsigned> dac1{0}
 static float env=0; static float pendingVelocity=1.f; static int cvTarget=0; static bool cvEnabled=true; static float cvZero=0;
 static CpuLoadMeter cpu; static std::atomic<bool> overload{false};
 struct Saved {Scene scene; int target, channel; bool enabled; float zero;};
-static Saved bank[5]; static Saved sdSnapshot; static std::atomic<int> sdRequest{0},sdResult{0}; static bool sdReady=false; static SdmmcHandler sdmmc; static FatFSInterface fs; static FIL file; static bool pickupReset=true; static bool prev[16]={}, armed[8]={}; static float last[8]={};
+static Saved bank[5]; static Saved sdSnapshot; static std::atomic<int> sdRequest{0},sdResult{0}; static bool sdReady=false; static SdmmcHandler sdmmc; static FatFSInterface fs; static FIL file; static bool pickupReset=true; static bool prev[16]={}, armed[8]={}; static float last[8]={}, pickupAnchor[8]={}, pickupValue[8]={};
 static uint32_t pressAt[5]={}; static bool stored[5]={}; static int page=0, activeSlot=-1, appliedModel=-1, appliedPoly=-1, appliedFx=-1;
 static std::atomic<uint32_t> leds{0}; static float gain=0, wet=0, width=1, fade=1; static bool changing=false; static bool pendingTrigger=false; static float fxBlend=0.f; static bool freezeFx=false; static bool reverbPage=false; static bool suppressPreset10=false; static bool suppressShift=false; static float positionSmooth=.5f;
 static float clip(float x){return fmaxf(0.f,fminf(1.f,x));}
@@ -72,7 +72,18 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  if(reverbPage&&edge[15]){reverbPage=false;suppressShift=true;edge[15]=false;}
  if(!reverbPage&&!exciterPage&&!suppressShift&&b[15]&&edge[9]){reverbPage=true;suppressPreset10=true;stored[1]=true; if(!isDelay(scene.fx)&&scene.fx!=2&&scene.fx!=5){scene.fx=2;freezeFx=false;}}
  int pg=exciterPage?4:reverbPage?3:((b[15]&&!suppressShift)?(b[8]?2:1):0); if(pg!=page){page=pg;rebase();}
- for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());int rv=scene.fx==5?1:0; int k=physicalIndex(page,i);float &v=page==4?scene.exciters[scene.exciter][i]:page==3?(isDelay(scene.fx)?scene.delayParams[k]:scene.reverb[rv][k]):(page==2?scene.ext[k]:((page==0&&k==6)?effectMix():((page==1&&k==7)?scene.p[0][6]:scene.p[page][k])));if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i]&&!(page==2&&k<3)&&!(page==4&&scene.exciter==0)){float next=pot[i]<.005f?0.f:(pot[i]>.995f?1.f:pot[i]);if(i==7&&fabsf(next-v)<.015f)next=v;if(page!=3||isDelay(scene.fx)||isReverb(scene.fx)){if(page==3&&isReverb(scene.fx)&&k<7&&fabsf(next-v)>.001f)scene.editReverb[rv]=true;if(page==3&&isDelay(scene.fx)&&k==0&&fabsf(next-v)>.001f)scene.tempo=0;v=next;}}last[i]=pot[i];}pickupReset=false;
+ for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());int rv=scene.fx==5?1:0; int k=physicalIndex(page,i);float &v=page==4?scene.exciters[scene.exciter][i]:page==3?(isDelay(scene.fx)?scene.delayParams[k]:scene.reverb[rv][k]):(page==2?scene.ext[k]:((page==0&&k==6)?effectMix():((page==1&&k==7)?scene.p[0][6]:scene.p[page][k])));if(pickupReset){pickupAnchor[i]=pot[i];pickupValue[i]=v;armed[i]=false;}
+ if(!armed[i]&&fabsf(pot[i]-pickupAnchor[i])>(i==7?.025f:.009f))armed[i]=true;
+ if(armed[i]&&!(page==2&&k<3)&&!(page==4&&scene.exciter==0)){
+  // Relative takeover: the captured physical position maps to the saved value.
+  // Both ends remain reachable without crossing the old absolute value.
+  float a=pickupAnchor[i],base=pickupValue[i],x=pot[i];
+  float target=x>=a?base+(1.f-base)*(x-a)/fmaxf(.001f,1.f-a):base*x/fmaxf(.001f,a);
+  if(x<=.005f)target=0.f;else if(x>=.995f)target=1.f;
+  target=clip(target);
+  
+  float next=v+.035f*(target-v);
+  if(fabsf(target-next)<.0001f)next=target;if(page!=3||isDelay(scene.fx)||isReverb(scene.fx)){if(page==3&&isReverb(scene.fx)&&k<7&&fabsf(next-v)>.001f)scene.editReverb[rv]=true;if(page==3&&isDelay(scene.fx)&&k==0&&fabsf(next-v)>.001f)scene.tempo=0;v=next;}}last[i]=pot[i];}pickupReset=false;
  for(int i=0;i<7;++i)if(edge[i]){if(page==3&&i==0){scene.fx=6;freezeFx=false;rebase();}else if(page==3&&isDelay(scene.fx)&&i==1){uint32_t t=System::GetNow(),dt=t-lastTap;if(lastTap&&dt>=50&&dt<=10000){scene.tempo=dt*.001f;scene.delayParams[0]=clip(log10f(scene.tempo*1000.f)/4.f);rebase();}lastTap=t;}else if(page==3&&isDelay(scene.fx)&&i==3)scene.distribution=(scene.distribution+1)%4;else if(page==3&&isDelay(scene.fx)&&i==4)scene.ping=!scene.ping;else if(page==3&&isDelay(scene.fx)&&i==6)scene.reverse=!scene.reverse;else if(page==4){if(scene.exciter!=i){scene.exciter=i;monitorExciter=false;rebase();}}else if((page==1&&i<6)||(page==3&&(i==2||i==5))){if(scene.fx!=i){freezeFx=false;scene.fx=i;rebase();}}else if(!page)scene.model=i;}
  if(page==3&&edge[7]&&(isDelay(scene.fx)||isReverb(scene.fx))){freezeFx=!freezeFx;if(isReverb(scene.fx))scene.editReverb[scene.fx==5?1:0]=true;}
  if(page==4&&edge[11]&&scene.exciter>0)scene.classicMix[scene.exciter]=!scene.classicMix[scene.exciter];
