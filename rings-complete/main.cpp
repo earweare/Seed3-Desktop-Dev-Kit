@@ -23,8 +23,9 @@ static CpuLoadMeter cpu; static std::atomic<bool> overload{false};
 struct Saved {Scene scene; int target, channel; bool enabled; float zero;};
 static Saved bank[5]; static bool pickupReset=true; static bool prev[16]={}, armed[8]={}; static float last[8]={};
 static uint32_t pressAt[5]={}; static bool stored[5]={}; static int page=0, activeSlot=-1, appliedModel=-1, appliedPoly=-1, appliedFx=-1;
-static std::atomic<uint32_t> leds{0}; static float gain=0, wet=0, width=1, fade=1; static bool changing=false;
+static std::atomic<uint32_t> leds{0}; static float gain=0, wet=0, width=1, fade=1; static bool changing=false; static bool pendingTrigger=false;
 static float clip(float x){return fmaxf(0.f,fminf(1.f,x));}
+static float audioTaper(float x){x=clip(x);return (powf(10.f,3.f*x)-1.f)/999.f;}
 static void rebase(){for(auto &a:armed)a=false;pickupReset=true;}
 static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size_t n){
  cpu.OnBlockStart(); hw.UpdateAllControls(); bool b[16], edge[16]; float pot[8];
@@ -36,7 +37,7 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  else if(msg.type==2)midi.bend=2.f*((int(msg.a)+128*int(msg.b)-8192)/8192.f);
  else if(msg.type==3){if(msg.a==123||msg.a==120)midi.panic();else if(msg.a==64)midi.pedal(msg.b>=64);else if(msg.a>=20&&msg.a<=27){scene.p[0][msg.a-20]=msg.b/127.f;rebase();}else if(msg.a==28)scene.model=msg.b*7/128;else if(msg.a==29)scene.poly=1+msg.b*4/128;else if(msg.a==30)scene.fx=msg.b*6/128;}}
  int pg=b[15]?1:0; if(pg!=page){page=pg;rebase();}
- for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());float &v=scene.p[page][i];if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i])v=pot[i];last[i]=pot[i];}pickupReset=false;
+ for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());float &v=scene.p[page][i];if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i])v=pot[i]<.005f?0.f:(pot[i]>.995f?1.f:pot[i]);last[i]=pot[i];}pickupReset=false;
  for(int i=0;i<7;++i)if(edge[i]){if(page&&i<6)scene.fx=i;else if(!page)scene.model=i;}
  if(edge[13]){if(page)cvEnabled=!cvEnabled;else scene.poly=scene.poly%4+1;}
  if(edge[14]){if(page)cvTarget=(cvTarget+1)%5;else scene.mono=!scene.mono;}
@@ -53,13 +54,15 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  switch(cvTarget){case 0:patch.structure=clip(patch.structure+mod);break;case 1:patch.brightness=clip(patch.brightness+mod);break;case 2:patch.damping=clip(patch.damping+mod);break;case 3:patch.position=clip(patch.position+mod);break;case 4:pitchMod=12.f*mod;break;}
  rings::PerformanceState state{};state.tonic=36.f+60.f*p[0]+2.f*s[0]-1.f;state.note=(midi.active?midi.note-60.f:0.f)+(cvEnabled?cvpitch(hw.cv[0].Value(),cvZero,0.9f+0.2f*s[1]):0.f);state.fm=midi.bend+pitchMod;state.chord=int(p[1]*10.999f);state.internal_exciter=!external;state.internal_note=true;state.internal_strum=automatic&&external&&!trigger;
  if(appliedModel!=scene.model||appliedPoly!=scene.poly||appliedFx!=scene.fx)changing=true;
+ if(changing&&trigger){pendingTrigger=true;trigger=false;}
+ const float targetGain=audioTaper(p[7]);
  for(size_t offset=0;offset<n;offset+=24){size_t count=n-offset;if(count>24)count=24;
- if(changing&&fade<=.001f){if(scene.model<6)part.set_model(static_cast<rings::ResonatorModel>(scene.model));part.set_polyphony(scene.poly);peace.set_polyphony(scene.poly);peace.set_fx(static_cast<rings::FxType>(scene.fx));appliedModel=scene.model;appliedPoly=scene.poly;appliedFx=scene.fx;changing=false;}
+ if(changing&&fade<=.001f){const bool enteringPeace=scene.model==6&&appliedModel!=6;if(scene.model<6)part.set_model(static_cast<rings::ResonatorModel>(scene.model));part.set_polyphony(scene.poly);peace.set_polyphony(scene.poly);peace.set_fx(static_cast<rings::FxType>(scene.fx));appliedModel=scene.model;appliedPoly=scene.poly;appliedFx=scene.fx;changing=false;trigger=trigger||pendingTrigger||enteringPeace;pendingTrigger=false;}
  state.strum=trigger; const bool explicitTrigger=trigger; if(trigger)state.internal_strum=false; trigger=false;
  for(size_t i=0;i<count;i++){float l=in[0][offset+i],r=in[1][offset+i];input[i]=external?((left&&!right)?l:((right&&!left)?r:.5f*(l+r)))*2.f*p[5]:0.f;}
  for(size_t i=count;i<24;i++)input[i]=0;
- if(appliedModel==6){strummer.Process(nullptr,24,&state);if(explicitTrigger)state.strum=true;peace.Process(state,patch,input,odd,even,24);}else{strummer.Process(input,24,&state);if(explicitTrigger)state.strum=true;part.Process(state,patch,input,odd,even,24);}
- for(size_t i=0;i<count;i++){fade=clip(fade+(changing?-.004f:.004f));gain+=.002f*(p[7]-gain);wet+=.002f*((hw.tog_sw17.Pressed()?0.f:p[6])-wet);width+=.002f*((scene.mono?0.f:s[6])-width);env+=((fabsf(odd[i])+fabsf(even[i]))*.5f-env)*.002f;velocityGain+=.002f*((midi.active?midi.velocity:1.f)-velocityGain);float mid=.5f*(odd[i]+even[i]),side=.5f*(odd[i]-even[i])*width;out[0][offset+i]=gain*((1-wet)*in[0][offset+i]+wet*fade*velocityGain*(mid+side));out[1][offset+i]=gain*((1-wet)*in[1][offset+i]+wet*fade*velocityGain*(mid-side));}
+ if(appliedModel==6){rings::Patch peacePatch=patch;const float d=patch.damping;peacePatch.damping=d<.9f?d*(.98f/.9f):.98f+(d-.9f)*.2f;strummer.Process(nullptr,24,&state);if(explicitTrigger)state.strum=true;peace.Process(state,peacePatch,input,odd,even,24);}else{strummer.Process(input,24,&state);if(explicitTrigger)state.strum=true;part.Process(state,patch,input,odd,even,24);}
+ for(size_t i=0;i<count;i++){fade=clip(fade+(changing?-.004f:.004f));gain+=.002f*(targetGain-gain);wet+=.002f*((hw.tog_sw17.Pressed()?0.f:p[6])-wet);width+=.002f*((scene.mono?0.f:s[6])-width);env+=((fabsf(odd[i])+fabsf(even[i]))*.5f-env)*.002f;velocityGain+=.002f*((midi.active?midi.velocity:1.f)-velocityGain);float mid=.5f*(odd[i]+even[i]),side=.5f*(odd[i]-even[i])*width;out[0][offset+i]=gain*((1-wet)*in[0][offset+i]+wet*fade*velocityGain*(mid+side));out[1][offset+i]=gain*((1-wet)*in[1][offset+i]+wet*fade*velocityGain*(mid-side));}
  }
  dac1.store(dac((state.tonic+state.note+state.fm-36.f)/12.f));dac2.store(dac(5.f*env));
  uint32_t mask=1u<<(page?scene.fx:scene.model);if(activeSlot>=0)mask|=1u<<(8+activeSlot);if(page)mask|=1u<<15;if(now%1000<100u*scene.poly)mask|=1u<<13;if(scene.mono)mask|=1u<<14;if(page){mask&=~((1u<<13)|(1u<<14));if(cvEnabled)mask|=1u<<13;if(now%1200<100u*(cvTarget+1))mask|=1u<<14;}leds.store(mask);cpu.OnBlockEnd();overload.store(cpu.GetMaxCpuLoad()>.8f);
