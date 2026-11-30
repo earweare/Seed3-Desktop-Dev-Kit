@@ -7,7 +7,7 @@ int main(){
  std::vector<float> l(Multitap::N),r(Multitap::N);
  Multitap d;d.Init(l.data(),r.data());
  // Verify interpolation on either side of circular memory boundary.
- d.w=1;l[0]=.2f;l[Multitap::N-1]=.4f;l[Multitap::N-2]=.6f;
+ d.w=1;l[0]=.2f;l[Multitap::N-1]=.4f;l[Multitap::N-2]=.6f;l[Multitap::N-3]=.8f;
  assert(std::fabs(d.read(l.data(),2.5f)-.5f)<1e-5f);
  d.Init(l.data(),r.data());d.w=0;
  float p[8]={.6f,.95f,.5f,1.f,.9f,.8f,1.f,.7f};
@@ -42,5 +42,22 @@ int main(){
  assert(transitions==0);
  assert(maxJump<.025f);
  std::printf("Stationary delay: 1440000 samples, %d unwanted transitions, peak adjacent step %.6f\\n",transitions,maxJump);
+ // A single unmodulated tap must preserve the RMS of high-frequency
+ // content in each channel, including opposite-polarity pickups.
+ Multitap bright;bright.Init(l.data(),r.data());
+ float z[8]={.5f,0.f,.5f,0.f,.5f,0.f,0.f,1.f};
+ double inputEnergy=0, leftEnergy=0, rightEnergy=0, errorEnergy=0;
+ for(int block=0;block<4000;block++){
+  bright.Control(z,0,false,false,0);
+  for(int j=0;j<24;j++){
+   float in=.2f*std::sin(float((block*24+j)%6)*6.2831853f/6.f);
+   bright.Process(in,-in,1.f,false,a,b);
+   if(block>2000){inputEnergy+=in*in;leftEnergy+=a*a;rightEnergy+=b*b;errorEnergy+=(a+b)*(a+b);}
+  }
+ }
+ assert(std::fabs(leftEnergy/inputEnergy-1.)<.005);
+ assert(std::fabs(rightEnergy/inputEnergy-1.)<.005);
+ assert(errorEnergy/inputEnergy<.000001);
+ std::printf("8 kHz transparency: L %.6f R %.6f, polarity error %.9f\n",leftEnergy/inputEnergy,rightEnergy/inputEnergy,errorEnergy/inputEnergy);
  std::printf("Multitap host test: %llu samples, peak %.6f, finite output\n",samples,peak);
 }
