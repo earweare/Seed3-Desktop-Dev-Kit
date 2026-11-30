@@ -5,7 +5,8 @@
 struct Multitap {
  static constexpr int N=480004;
  float *l=nullptr,*r=nullptr;
- int w=0, xf=0, taps=8, oldTaps=8;
+ int w=0, xf=0, taps=8, oldTaps=8, holdLength=38400;
+ bool wasHeld=false;
  float delays[8]{},old[8]{},pan[8]{},oldPan[8]{},phase=0,rate=.5f,depth=0,width=1,fb=.4f,mix=0,freeze=0;
  bool ping=false,reverse=false,oldReverse=false;
  int distribution=0;
@@ -42,13 +43,18 @@ struct Multitap {
  }
  void Process(float inL,float inR,float targetMix,bool hold,float &outL,float &outR){
   phase+=rate/48000.f;if(phase>=1)phase-=1;
+  if(hold&&!wasHeld){holdLength=int(fmaxf(2.f,fminf(float(N-3),delays[taps-1])));}
+  wasHeld=hold;
   freeze+=.0008f*((hold?1.f:0.f)-freeze);mix+=.002f*(targetMix-mix);
   float a,b;bank(delays,pan,taps,reverse,a,b);
   if(xf){float x,y;bank(old,oldPan,oldTaps,oldReverse,x,y);float t=1.f-float(xf)/960.f;a=x+(a-x)*t;b=y+(b-y)*t;--xf;}
-  float f=fb+(0.999f-fb)*freeze;float aa=ping?b:a,bb=ping?a:b;
+  float aa=ping?b:a,bb=ping?a:b;
+  int capture=w-holdLength;if(capture<0)capture+=N;
+  float loopL=l[capture],loopR=r[capture];
+  float h=freeze>.9999f?1.f:freeze;
   // Bounded feedback, even for correlated taps and wide pan.
-  l[w]=fmaxf(-1.f,fminf(1.f,(1-freeze)*inL+f*aa*.60f));
-  r[w]=fmaxf(-1.f,fminf(1.f,(1-freeze)*inR+f*bb*.60f));
+  l[w]=fmaxf(-1.f,fminf(1.f,(1-h)*(inL+fb*aa*.60f)+h*loopL));
+  r[w]=fmaxf(-1.f,fminf(1.f,(1-h)*(inR+fb*bb*.60f)+h*loopR));
   if(++w==N)w=0;
   outL=inL+(a-inL)*mix;outR=inR+(b-inR)*mix;
  }
