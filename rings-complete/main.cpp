@@ -25,6 +25,7 @@ static Saved bank[5]; static bool pickupReset=true; static bool prev[16]={}, arm
 static uint32_t pressAt[5]={}; static bool stored[5]={}; static int page=0, activeSlot=-1, appliedModel=-1, appliedPoly=-1, appliedFx=-1;
 static std::atomic<uint32_t> leds{0}; static float gain=0, wet=0, width=1, fade=1; static bool changing=false; static bool pendingTrigger=false; static float fxBlend=0.f;
 static float clip(float x){return fmaxf(0.f,fminf(1.f,x));}
+static float fineTune(float x){float d=2.f*x-1.f;return fabsf(d)<.025f?0.f:copysignf((fabsf(d)-.025f)/.975f,d);}
 static float audioTaper(float x){x=clip(x);return (powf(10.f,3.f*x)-1.f)/999.f;}
 static void rebase(){for(auto &a:armed)a=false;pickupReset=true;}
 static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size_t n){
@@ -35,7 +36,7 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  if(msg.type==0 && msg.b){midi.on(msg.a,msg.b);midiTrigger=true;}
  else if(msg.type==1 || msg.type==0)midi.release(msg.a);
  else if(msg.type==2)midi.bend=2.f*((int(msg.a)+128*int(msg.b)-8192)/8192.f);
- else if(msg.type==3){if(msg.a==123||msg.a==120)midi.panic();else if(msg.a==64)midi.pedal(msg.b>=64);else if(msg.a>=20&&msg.a<=27){scene.p[0][msg.a-20]=msg.b/127.f;rebase();}else if(msg.a==28)scene.model=msg.b*7/128;else if(msg.a==29)scene.poly=1+msg.b*4/128;else if(msg.a==30)scene.fx=msg.b*6/128;}}
+ else if(msg.type==3){if(msg.a==123||msg.a==120)midi.panic();else if(msg.a==64)midi.pedal(msg.b>=64);else if(msg.a>=20&&msg.a<=27){scene.p[0][msg.a-20]=msg.b/127.f;rebase();}else if(msg.a==28)scene.model=msg.b*7/128;else if(msg.a==29)scene.poly=1+msg.b*4/128;else if(msg.a==30)scene.fx=msg.b*6/128;else if(msg.a>=40&&msg.a<=47){scene.p[1][msg.a-40]=msg.b/127.f;rebase();}}}
  int pg=b[15]?1:0; if(pg!=page){page=pg;rebase();}
  for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());float &v=scene.p[page][i];if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i])v=pot[i]<.005f?0.f:(pot[i]>.995f?1.f:pot[i]);last[i]=pot[i];}pickupReset=false;
  for(int i=0;i<7;++i)if(edge[i]){if(page&&i<6)scene.fx=i;else if(!page)scene.model=i;}
@@ -52,7 +53,7 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  rings::Patch patch={p[1],p[2],p[3],p[4]};
  float mod=hw.cv[1].Value()*(2.f*s[2]-1.f); float pitchMod=0;
  switch(cvTarget){case 0:patch.structure=clip(patch.structure+mod);break;case 1:patch.brightness=clip(patch.brightness+mod);break;case 2:patch.damping=clip(patch.damping+mod);break;case 3:patch.position=clip(patch.position+mod);break;case 4:pitchMod=12.f*mod;break;}
- rings::PerformanceState state{};state.tonic=36.f+60.f*p[0]+2.f*s[0]-1.f;state.note=(midi.active?midi.note-60.f:0.f)+(cvEnabled?cvpitch(hw.cv[0].Value(),cvZero,0.9f+0.2f*s[1]):0.f);state.fm=midi.bend+pitchMod;state.chord=int(clip(patch.structure)*10.999f);state.internal_exciter=!external;state.internal_note=true;state.internal_strum=automatic&&external&&!trigger;
+ rings::PerformanceState state{};state.tonic=36.f+60.f*p[0]+fineTune(s[0]);state.note=(midi.active?midi.note-60.f:0.f)+(cvEnabled?cvpitch(hw.cv[0].Value(),cvZero,0.9f+0.2f*s[1]):0.f);state.fm=midi.bend+pitchMod;state.chord=int(clip(patch.structure)*10.999f);state.internal_exciter=!external;state.internal_note=true;state.internal_strum=automatic&&external&&!trigger;
  if(appliedModel!=scene.model||appliedPoly!=scene.poly||appliedFx!=scene.fx)changing=true;
  if(changing&&trigger){pendingTrigger=true;trigger=false;}
  const float targetGain=audioTaper(p[7]);
@@ -61,7 +62,7 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  state.strum=trigger; const bool explicitTrigger=trigger; if(trigger)state.internal_strum=false; trigger=false;
  for(size_t i=0;i<count;i++){float l=in[0][offset+i],r=in[1][offset+i];input[i]=external?((left&&!right)?l:((right&&!left)?r:.5f*(l+r)))*2.f*p[5]:0.f;}
  for(size_t i=count;i<24;i++)input[i]=0;
- if(appliedModel==6){peace.SetExternalOnly(false);peace.SetDesktopEnvelope(s[3],s[4]);strummer.Process(nullptr,24,&state);if(explicitTrigger)state.strum=true;peace.Process(state,patch,input,odd,even,24);}else{strummer.Process(input,24,&state);if(explicitTrigger)state.strum=true;part.Process(state,patch,input,odd,even,24);peace.SetExternalOnly(true);rings::Patch fxPatch=patch;fxPatch.position=s[5];for(size_t i=0;i<24;i++)fxInput[i]=.5f*(odd[i]+even[i]);peace.Process(state,fxPatch,fxInput,fxL,fxR,24);for(size_t i=0;i<24;i++){fxBlend+=.002f*(s[7]-fxBlend);odd[i]+=(fxL[i]-odd[i])*fxBlend;even[i]+=(-fxR[i]-even[i])*fxBlend;}}
+ if(appliedModel==6){fxBlend=0.f;peace.SetExternalOnly(false);peace.SetDesktopEnvelope(s[3],s[4]);strummer.Process(nullptr,24,&state);if(explicitTrigger)state.strum=true;peace.Process(state,patch,input,odd,even,24);}else{strummer.Process(input,24,&state);if(explicitTrigger)state.strum=true;part.Process(state,patch,input,odd,even,24);if(s[7]>0.f||fxBlend>.0001f){peace.SetExternalOnly(true);rings::Patch fxPatch=patch;fxPatch.position=s[5];for(size_t i=0;i<24;i++)fxInput[i]=.5f*(odd[i]+even[i]);peace.Process(state,fxPatch,fxInput,fxL,fxR,24);for(size_t i=0;i<24;i++){fxBlend+=.002f*(s[7]-fxBlend);odd[i]+=(fxL[i]-odd[i])*fxBlend;even[i]+=(-fxR[i]-even[i])*fxBlend;}}else{fxBlend=0.f;}}
  for(size_t i=0;i<count;i++){fade=clip(fade+(changing?-.004f:.004f));gain+=.002f*(targetGain-gain);wet+=.002f*((hw.tog_sw17.Pressed()?0.f:p[6])-wet);width+=.002f*((scene.mono?0.f:s[6])-width);env+=((fabsf(odd[i])+fabsf(even[i]))*.5f-env)*.002f;velocityGain+=.002f*((midi.active?midi.velocity:1.f)-velocityGain);float mid=.5f*(odd[i]+even[i]),side=.5f*(odd[i]-even[i])*width;out[0][offset+i]=gain*((1-wet)*in[0][offset+i]+wet*fade*velocityGain*(mid+side));out[1][offset+i]=gain*((1-wet)*in[1][offset+i]+wet*fade*velocityGain*(mid-side));}
  }
  dac1.store(dac((state.tonic+state.note+state.fm-36.f)/12.f));dac2.store(dac(5.f*env));
