@@ -10,9 +10,10 @@ struct Multitap {
  float delays[8]{},old[8]{},pan[8]{},oldPan[8]{},phase=0,rate=.5f,depth=0,width=1,fb=.4f,mix=0,freeze=0;
  bool ping=false,reverse=false,oldReverse=false;
  int distribution=0;
+ float modOffset[8]{},modStep[8]{},reversePhase[8]{},oldReversePhase[8]{};
+ float smoothDepth=0.f,smoothWidth=1.f,smoothFb=.4f,pingBlend=0.f;
  float read(const float* b,float d) const {
-  d=fmaxf(2.f,fminf(float(N-3),d));float pos=float(w)-d;if(pos<0)pos+=N;
-  int i=int(pos),j=i+1;if(j==N)j=0;float f=pos-i;return b[i]+f*(b[j]-b[i]);
+  d=fmaxf(2.f,fminf(float(N-3),d));int whole=int(d);float f=d-whole;int i=w-whole;if(i<0)i+=N;int j=i?i-1:N-1;return b[i]+f*(b[j]-b[i]);
  }
  void Init(float* a,float* b){l=a;r=b;std::fill(l,l+N,0.f);std::fill(r,r+N,0.f);for(int i=0;i<8;i++){delays[i]=old[i]=4800.f*(i+1);pan[i]=oldPan[i]=i%2?1.f:-1.f;}}
  void Control(const float* p,int dist,bool pp,bool rev,float tempo){
@@ -24,37 +25,42 @@ struct Multitap {
    target[i]=fmaxf(2.f,fminf(float(N-3),total*u));tp[i]=i%2?1.f:-1.f;
   }
   bool change=count!=taps||rev!=reverse;for(int i=0;i<count;i++)if(fabsf(target[i]-delays[i])>fmaxf(8.f,delays[i]*.008f))change=true;
-  if(change&&xf==0){for(int i=0;i<8;i++){old[i]=delays[i];oldPan[i]=pan[i];delays[i]=target[i];pan[i]=tp[i];}oldTaps=taps;taps=count;oldReverse=reverse;reverse=rev;xf=960;}
+  if(change&&xf==0){for(int i=0;i<8;i++){old[i]=delays[i];oldPan[i]=pan[i];oldReversePhase[i]=reversePhase[i];delays[i]=target[i];pan[i]=tp[i];}oldTaps=taps;taps=count;oldReverse=reverse;reverse=rev;xf=960;}
   ping=pp;rate=.02f*powf(250.f,p[4]);depth=p[5]*.002f*48000.f;width=p[6];fb=.97f*p[1];
+  smoothDepth+=.025f*(depth-smoothDepth);
+  for(int i=0;i<8;i++){float target=smoothDepth*sinf(6.2831853f*(phase+rate*24.f/48000.f+float(i)/8.f));modStep[i]=(target-modOffset[i])/24.f;}
  }
- void bank(const float* d,const float* pn,int count,bool rev,float &a,float &b){
-  a=b=0;for(int i=0;i<count;i++){float off=depth*sinf(6.2831853f*(phase+float(i)/8.f));float delay=d[i]+off;
+ void bank(const float* d,const float* pn,int count,bool rev,float* rp,float &a,float &b){
+  a=b=0;for(int i=0;i<count;i++){float delay=d[i]+modOffset[i];
    float x,y;
    if(rev){ // overlapping reverse grains, read heads move backwards at unit speed
     float window=fmaxf(64.f,d[i]*.48f);
-    float q=fmodf(float(w),window)/window;float q2=q+.5f;if(q2>=1)q2-=1;
-    float g=.5f-.5f*cosf(6.2831853f*q);
+    float q=rp[i];rp[i]+=1.f/window;if(rp[i]>=1.f)rp[i]-=1.f;
+    float q2=q+.5f;if(q2>=1)q2-=1;
+    float u=q<.5f?2.f*q:2.f*(1.f-q);float g=u*u*(3.f-2.f*u);
     float d1=delay*.04f+2.f*q*window,d2=delay*.04f+2.f*q2*window;
     x=g*read(l,d1)+(1-g)*read(l,d2);y=g*read(r,d1)+(1-g)*read(r,d2);
    }else{x=read(l,delay);y=read(r,delay);}
-   float m=.5f*(x+y),s=.5f*(x-y);float p=pn[i]*width;
+   float m=.5f*(x+y),s=.5f*(x-y);float p=pn[i]*smoothWidth;
    a+=m*(1.f-.65f*p)+s*.5f;b+=m*(1.f+.65f*p)-s*.5f;
   }a/=count;b/=count;
  }
  void Process(float inL,float inR,float targetMix,bool hold,float &outL,float &outR){
   phase+=rate/48000.f;if(phase>=1)phase-=1;
+  for(int i=0;i<8;i++)modOffset[i]+=modStep[i];
+  smoothWidth+=.002f*(width-smoothWidth);smoothFb+=.002f*(fb-smoothFb);pingBlend+=.002f*((ping?1.f:0.f)-pingBlend);
   if(hold&&!wasHeld){holdLength=int(fmaxf(2.f,fminf(float(N-3),delays[taps-1])));}
   wasHeld=hold;
   freeze+=.0008f*((hold?1.f:0.f)-freeze);mix+=.002f*(targetMix-mix);
-  float a,b;bank(delays,pan,taps,reverse,a,b);
-  if(xf){float x,y;bank(old,oldPan,oldTaps,oldReverse,x,y);float t=1.f-float(xf)/960.f;a=x+(a-x)*t;b=y+(b-y)*t;--xf;}
-  float aa=ping?b:a,bb=ping?a:b;
+  float a,b;bank(delays,pan,taps,reverse,reversePhase,a,b);
+  if(xf){float x,y;bank(old,oldPan,oldTaps,oldReverse,oldReversePhase,x,y);float t=1.f-float(xf)/960.f;t=t*t*(3.f-2.f*t);a=x+(a-x)*t;b=y+(b-y)*t;--xf;}
+  float aa=a+(b-a)*pingBlend,bb=b+(a-b)*pingBlend;
   int capture=w-holdLength;if(capture<0)capture+=N;
   float loopL=l[capture],loopR=r[capture];
   float h=freeze>.9999f?1.f:freeze;
   // Bounded feedback, even for correlated taps and wide pan.
-  l[w]=fmaxf(-1.f,fminf(1.f,(1-h)*(inL+fb*aa*.60f)+h*loopL));
-  r[w]=fmaxf(-1.f,fminf(1.f,(1-h)*(inR+fb*bb*.60f)+h*loopR));
+  l[w]=fmaxf(-1.f,fminf(1.f,(1-h)*(inL+smoothFb*aa*.60f)+h*loopL));
+  r[w]=fmaxf(-1.f,fminf(1.f,(1-h)*(inR+smoothFb*bb*.60f)+h*loopR));
   if(++w==N)w=0;
   outL=inL+(a-inL)*mix;outR=inR+(b-inR)*mix;
  }
