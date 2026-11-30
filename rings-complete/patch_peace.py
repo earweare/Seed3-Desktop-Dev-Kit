@@ -182,7 +182,7 @@ edit("string_synth_part.cc", [
 # direct string signal in the polyphonic difference output.
 edit("part.cc", [
  ("    float position = patch.position;", "    float position = 0.10f + 0.80f * patch.position;"),
- ("        position = patch.position + lfo_value * amount;", "        position = 0.10f + 0.80f * (patch.position + lfo_value * amount);"),
+ ("      position = patch.position + lfo_value * amount;", "      position = 0.10f + 0.80f * (patch.position + lfo_value * amount);"),
  ("plucker_[voice].Trigger(frequency, filter_cutoff * 8.0f, patch.position);", "plucker_[voice].Trigger(frequency, filter_cutoff * 8.0f, 0.10f + 0.80f * patch.position);"),
  ("        destination[i] += (out_buffer_[i] - aux_buffer_[i]) * desktop_velocity_[voice];", """        const bool strings = model_ != RESONATOR_MODEL_MODAL && model_ != RESONATOR_MODEL_FM_VOICE;
         const float pickup = strings ? 0.85f : 1.0f;
