@@ -68,7 +68,7 @@ struct ExciterBank {
    float window=grain>0.f?sinf(pi*grainPhase):0.f;
    y=polarity*window*env*((1.f-p[5])*(.6f+.4f*lp)+p[5]*n);break;}
   case 7:{ // Bounce: bounded accelerating sequence with independently decaying impact strength.
-   if(hits<limitHits && (fresh||t>=nextHit) && energy>.001f){
+   if((fresh||hits>0) && hits<limitHits && (fresh||t>=nextHit) && energy>.001f){
     hitAge=0;impact=!fresh;fresh=false;++hits;
     nextHit=t+fmaxf(.010f,interval*(1.f+.25f*p[7]*n));
     interval=fmaxf(.010f,interval*restitution);
@@ -77,7 +77,7 @@ struct ExciterBank {
    if(hitAge<hitLength&&hitAge+dt>=hitLength)energy*=1.f-loss;
    hitAge+=dt;break;}
   case 8:{ // Particles: stochastic impact stream with bounded duration and overlap.
-   if(t<particleDuration||gate){
+   if((fresh||age<100.f)&&(t<particleDuration||gate)){
     particleClock+=particleRate*(1.f+.85f*p[3]*n)*dt;
     if(fresh||particleClock>=1.f){particleClock=0;hitAge=0;impact=!fresh;fresh=false;energy=.55f+.45f*n*p[7];}
    }
