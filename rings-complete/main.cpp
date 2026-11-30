@@ -7,6 +7,8 @@
 #include <cstring>
 #include <new>
 #include "control.h"
+#include "extended.h"
+#include <cstdio>
 #include "util/CpuLoadMeter.h"
 using namespace daisy;
 static desktop_devkit::Hardware hw;
@@ -15,13 +17,14 @@ static rings::StringSynthPart DSY_SDRAM_BSS peace;
 static rings::Strummer strummer;
 static uint16_t DSY_SDRAM_BSS rev1[32768], rev2[32768];
 static float input[24], odd[24], even[24], fxInput[24], fxL[24], fxR[24];
-struct Scene {float p[2][8]; int model, poly, fx, mono;};
+struct Scene {float p[2][8]; int model, poly, fx, mono; float ext[8]; int exciter, memory, source;};
 static Scene scene={{{.5f,.5f,.5f,.6f,.5f,.5f,1.f,.7f},{.5f,.5f,.5f,0.f,0.f,.5f,1.f,0.f}},0,1,0,0};
+static Exciter exc; static Modulator mods[4];
 static MidiQueue mq; static MidiState midi; static std::atomic<unsigned> dac1{0},dac2{0};
 static float env=0, velocityGain=1; static int cvTarget=0; static bool cvEnabled=false; static float cvZero=0;
 static CpuLoadMeter cpu; static std::atomic<bool> overload{false};
 struct Saved {Scene scene; int target, channel; bool enabled; float zero;};
-static Saved bank[5]; static bool pickupReset=true; static bool prev[16]={}, armed[8]={}; static float last[8]={};
+static Saved bank[5]; static Saved sdSnapshot; static std::atomic<int> sdRequest{0},sdResult{0}; static bool sdReady=false; static SdmmcHandler sdmmc; static FatFSInterface fs; static FIL file; static bool pickupReset=true; static bool prev[16]={}, armed[8]={}; static float last[8]={};
 static uint32_t pressAt[5]={}; static bool stored[5]={}; static int page=0, activeSlot=-1, appliedModel=-1, appliedPoly=-1, appliedFx=-1;
 static std::atomic<uint32_t> leds{0}; static float gain=0, wet=0, width=1, fade=1; static bool changing=false; static bool pendingTrigger=false; static float fxBlend=0.f;
 static float clip(float x){return fmaxf(0.f,fminf(1.f,x));}
@@ -37,35 +40,41 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
  else if(msg.type==1 || msg.type==0)midi.release(msg.a);
  else if(msg.type==2)midi.bend=2.f*((int(msg.a)+128*int(msg.b)-8192)/8192.f);
  else if(msg.type==3){if(msg.a==123||msg.a==120)midi.panic();else if(msg.a==64)midi.pedal(msg.b>=64);else if(msg.a>=20&&msg.a<=27){scene.p[0][msg.a-20]=msg.b/127.f;rebase();}else if(msg.a==28)scene.model=msg.b*7/128;else if(msg.a==29)scene.poly=1+msg.b*4/128;else if(msg.a==30)scene.fx=msg.b*6/128;else if(msg.a>=40&&msg.a<=47){scene.p[1][msg.a-40]=msg.b/127.f;rebase();}}}
- int pg=b[15]?1:0; if(pg!=page){page=pg;rebase();}
- for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());float &v=scene.p[page][i];if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i])v=pot[i]<.005f?0.f:(pot[i]>.995f?1.f:pot[i]);last[i]=pot[i];}pickupReset=false;
- for(int i=0;i<7;++i)if(edge[i]){if(page&&i<6)scene.fx=i;else if(!page)scene.model=i;}
- if(edge[13]){if(page)cvEnabled=!cvEnabled;else scene.poly=scene.poly%4+1;}
- if(edge[14]){if(page)cvTarget=(cvTarget+1)%5;else scene.mono=!scene.mono;}
- if(page&&edge[6])cvZero=hw.cv[0].Value();
- if(page&&edge[7]){midi.panic();midi.channel=(midi.channel+1)%17;}
+ int pg=b[15]?(b[8]?2:1):0; if(pg!=page){page=pg;rebase();}
+ for(int i=0;i<8;++i){pot[i]=clip(hw.pot[i].Value());float &v=page==2?scene.ext[i]:scene.p[page][i];if(fabsf(pot[i]-v)<.025f||(!pickupReset&&(last[i]-v)*(pot[i]-v)<=0))armed[i]=true;if(armed[i])v=pot[i]<.005f?0.f:(pot[i]>.995f?1.f:pot[i]);last[i]=pot[i];}pickupReset=false;
+ for(int i=0;i<7;++i)if(edge[i]){if(page==2)scene.exciter=i;else if(page==1&&i<6)scene.fx=i;else if(!page)scene.model=i;}
+ if(edge[13]){if(page==2)scene.memory=!scene.memory;else if(page==1)cvEnabled=!cvEnabled;else scene.poly=scene.poly%4+1;}
+ if(edge[14]){if(page==2)scene.source=(scene.source+1)%6;else if(page==1)cvTarget=(cvTarget+1)%5;else scene.mono=!scene.mono;}
+ if(page==1&&edge[6])cvZero=hw.cv[0].Value();
+ if(page==1&&edge[7]){midi.panic();midi.channel=(midi.channel+1)%17;}
  uint32_t now=System::GetNow();
- for(int i=0;i<5;i++){int j=i+8;if(edge[j]){pressAt[i]=now;stored[i]=false;}if(b[j]&&!stored[i]&&now-pressAt[i]>=1000){bank[i]={scene,cvTarget,midi.channel,cvEnabled,cvZero};stored[i]=true;activeSlot=i;}if(!b[j]&&prev[j]&&!stored[i]){scene=bank[i].scene;cvTarget=bank[i].target;cvEnabled=bank[i].enabled;cvZero=bank[i].zero;if(midi.channel!=bank[i].channel)midi.panic();midi.channel=bank[i].channel;activeSlot=i;rebase();}}
+ for(int i=0;i<5;i++){int j=i+8;if(page==2|| (i==0&&b[15])){stored[i]=true;continue;}if(edge[j]){pressAt[i]=now;stored[i]=false;}if(b[j]&&!stored[i]&&now-pressAt[i]>=1000){bank[i]={scene,cvTarget,midi.channel,cvEnabled,cvZero};if(sdRequest.load()==0){sdSnapshot=bank[i];sdRequest.store(i+1,std::memory_order_release);}else sdResult.store(2);stored[i]=true;activeSlot=i;}if(!b[j]&&prev[j]&&!stored[i]){scene=bank[i].scene;cvTarget=bank[i].target;cvEnabled=bank[i].enabled;cvZero=bank[i].zero;if(midi.channel!=bank[i].channel)midi.panic();midi.channel=bank[i].channel;activeSlot=i;rebase();}}
  bool gate1=hw.gate_in[0].Trig(),gate2=hw.gate_in[1].Trig();bool trigger=(!page&&edge[7])||midiTrigger||gate1||gate2;for(int i=0;i<16;i++)prev[i]=b[i];
  auto toggle=hw.tog_sw18.Read();bool internal=toggle==Switch3::POS_UP;bool automatic=toggle==Switch3::POS_CENTER;bool left=hw.left_detect.Pressed(),right=hw.right_detect.Pressed();
  bool external=!internal&&(!automatic||left||right);
  auto &p=scene.p[0];auto &s=scene.p[1];
  rings::Patch patch={p[1],p[2],p[3],p[4]};
+ float *dest[4]={&patch.structure,&patch.brightness,&patch.damping,&patch.position};for(int i=0;i<4;i++){float m=mods[i].tick(scene.source,scene.ext[3],scene.ext[4],clip(env),midi.velocity);*dest[i]=clip(*dest[i]+m*(2.f*scene.ext[5+i%3]-1.f));}
  float mod=hw.cv[1].Value()*(2.f*s[2]-1.f); float pitchMod=0;
  switch(cvTarget){case 0:patch.structure=clip(patch.structure+mod);break;case 1:patch.brightness=clip(patch.brightness+mod);break;case 2:patch.damping=clip(patch.damping+mod);break;case 3:patch.position=clip(patch.position+mod);break;case 4:pitchMod=12.f*mod;break;}
- rings::PerformanceState state{};state.tonic=36.f+60.f*p[0]+fineTune(s[0]);state.note=(midi.active?midi.note-60.f:0.f)+(cvEnabled?cvpitch(hw.cv[0].Value(),cvZero,0.9f+0.2f*s[1]):0.f);state.fm=midi.bend+pitchMod;state.chord=int(clip(patch.structure)*10.999f);state.internal_exciter=!external;state.internal_note=true;state.internal_strum=automatic&&external&&!trigger;
+ rings::PerformanceState state{};state.tonic=36.f+60.f*p[0]+fineTune(s[0]);state.note=(midi.active?midi.note-60.f:0.f)+(cvEnabled?cvpitch(hw.cv[0].Value(),cvZero,0.9f+0.2f*s[1]):0.f);state.fm=midi.bend+pitchMod;state.chord=int(clip(patch.structure)*10.999f);state.internal_exciter=!external&&scene.exciter==0;state.internal_note=true;state.internal_strum=automatic&&external&&!trigger;
  if(appliedModel!=scene.model||appliedPoly!=scene.poly||appliedFx!=scene.fx)changing=true;
  if(changing&&trigger){pendingTrigger=true;trigger=false;}
  const float targetGain=audioTaper(p[7]);
  for(size_t offset=0;offset<n;offset+=24){size_t count=n-offset;if(count>24)count=24;
  if(changing&&fade<=.001f){const bool enteringPeace=scene.model==6&&appliedModel!=6;if(scene.model<6)part.set_model(static_cast<rings::ResonatorModel>(scene.model));part.set_polyphony(scene.poly);peace.set_polyphony(scene.poly);peace.set_fx(static_cast<rings::FxType>(scene.fx));appliedModel=scene.model;appliedPoly=scene.poly;appliedFx=scene.fx;changing=false;trigger=trigger||pendingTrigger||enteringPeace;pendingTrigger=false;}
- state.strum=trigger; const bool explicitTrigger=trigger; if(trigger)state.internal_strum=false; trigger=false;
+ state.strum=trigger; if(trigger)exc.trigger(midi.active?midi.velocity:1.f);const bool explicitTrigger=trigger; if(trigger)state.internal_strum=false; trigger=false;
  for(size_t i=0;i<count;i++){float l=in[0][offset+i],r=in[1][offset+i];input[i]=external?((left&&!right)?l:((right&&!left)?r:.5f*(l+r)))*2.f*p[5]:0.f;}
+ if(!external&&scene.exciter&&appliedModel<6){float hz=440.f*powf(2.f,(state.tonic+state.note+state.fm-69.f)/12.f);for(size_t i=0;i<count;i++)input[i]=exc.process(scene.exciter,scene.ext[0],scene.ext[1],hz,midi.count>0)*scene.ext[2];}
  for(size_t i=count;i<24;i++)input[i]=0;
- if(appliedModel==6){fxBlend=0.f;peace.SetExternalOnly(false);peace.SetDesktopEnvelope(s[3],s[4]);strummer.Process(nullptr,24,&state);if(explicitTrigger)state.strum=true;peace.Process(state,patch,input,odd,even,24);}else{strummer.Process(input,24,&state);if(explicitTrigger)state.strum=true;part.Process(state,patch,input,odd,even,24);if(s[7]>0.f||fxBlend>.0001f){peace.SetExternalOnly(true);rings::Patch fxPatch=patch;fxPatch.position=s[5];for(size_t i=0;i<24;i++)fxInput[i]=.5f*(odd[i]+even[i]);peace.Process(state,fxPatch,fxInput,fxL,fxR,24);for(size_t i=0;i<24;i++){fxBlend+=.002f*(s[7]-fxBlend);odd[i]+=(fxL[i]-odd[i])*fxBlend;even[i]+=(-fxR[i]-even[i])*fxBlend;}}else{fxBlend=0.f;}}
+ if(appliedModel==6){fxBlend=0.f;peace.SetExternalOnly(false);peace.SetDesktopEnvelope(s[3],s[4]);strummer.Process(nullptr,24,&state);if(explicitTrigger)state.strum=true;peace.Process(state,patch,input,odd,even,24);}else{strummer.Process(input,24,&state);if(explicitTrigger)state.strum=true;part.SetVoiceMemory(scene.memory!=0);part.Process(state,patch,input,odd,even,24);if(s[7]>0.f||fxBlend>.0001f){peace.SetExternalOnly(true);rings::Patch fxPatch=patch;fxPatch.position=s[5];for(size_t i=0;i<24;i++)fxInput[i]=.5f*(odd[i]+even[i]);peace.Process(state,fxPatch,fxInput,fxL,fxR,24);for(size_t i=0;i<24;i++){fxBlend+=.002f*(s[7]-fxBlend);odd[i]+=(fxL[i]-odd[i])*fxBlend;even[i]+=(-fxR[i]-even[i])*fxBlend;}}else{fxBlend=0.f;}}
  for(size_t i=0;i<count;i++){fade=clip(fade+(changing?-.004f:.004f));gain+=.002f*(targetGain-gain);wet+=.002f*((hw.tog_sw17.Pressed()?0.f:p[6])-wet);width+=.002f*((scene.mono?0.f:s[6])-width);env+=((fabsf(odd[i])+fabsf(even[i]))*.5f-env)*.002f;velocityGain+=.002f*((midi.active?midi.velocity:1.f)-velocityGain);float mid=.5f*(odd[i]+even[i]),side=.5f*(odd[i]-even[i])*width;out[0][offset+i]=gain*((1-wet)*in[0][offset+i]+wet*fade*velocityGain*(mid+side));out[1][offset+i]=gain*((1-wet)*in[1][offset+i]+wet*fade*velocityGain*(mid-side));}
  }
  dac1.store(dac((state.tonic+state.note+state.fm-36.f)/12.f));dac2.store(dac(5.f*env));
- uint32_t mask=1u<<(page?scene.fx:scene.model);if(activeSlot>=0)mask|=1u<<(8+activeSlot);if(page)mask|=1u<<15;if(now%1000<100u*scene.poly)mask|=1u<<13;if(scene.mono)mask|=1u<<14;if(page){mask&=~((1u<<13)|(1u<<14));if(cvEnabled)mask|=1u<<13;if(now%1200<100u*(cvTarget+1))mask|=1u<<14;}leds.store(mask);cpu.OnBlockEnd();overload.store(cpu.GetMaxCpuLoad()>.8f);
+ uint32_t mask=1u<<(page==2?scene.exciter:(page==1?scene.fx:scene.model));if(activeSlot>=0)mask|=1u<<(8+activeSlot);if(page)mask|=1u<<15;if(now%1000<100u*scene.poly)mask|=1u<<13;if(scene.mono)mask|=1u<<14;if(page){mask&=~((1u<<13)|(1u<<14));if(cvEnabled)mask|=1u<<13;if(now%1200<100u*(cvTarget+1))mask|=1u<<14;}if(page==2){mask=(1u<<scene.exciter)|(1u<<8)|(1u<<15);if(scene.memory)mask|=1u<<13;if(now%1400<100u*(scene.source+1))mask|=1u<<14;}if(sdResult.load()==2&&now%200<100)mask|=1u<<12;leds.store(mask);cpu.OnBlockEnd();overload.store(cpu.GetMaxCpuLoad()>.8f);
 }
-int main(){hw.Init();hw.seed.SetAudioSampleRate(SaiHandle::Config::SampleRate::SAI_48KHZ);hw.seed.SetAudioBlockSize(24);for(auto &p:hw.pot)p.SetSampleRate(2000.f);for(auto &c:hw.cv)c.SetSampleRate(2000.f);hw.midi.StartReceive();std::memset(static_cast<void*>(&part),0,sizeof(part));std::memset(static_cast<void*>(&peace),0,sizeof(peace));new (&part) rings::Part();new (&peace) rings::StringSynthPart();part.Init(rev1);peace.Init(rev2);strummer.Init(.01f,2000.f);part.set_polyphony(1);peace.set_polyphony(1);for(int i=0;i<5;i++){bank[i]={scene,cvTarget,midi.channel,cvEnabled,cvZero};bank[i].scene.model=i;}cpu.Init(48000,24);hw.seed.StartAudio(Audio);while(true){hw.midi.Listen();while(hw.midi.HasEvents()){auto e=hw.midi.PopEvent();int t=-1;switch(e.type){case NoteOn:t=0;break;case NoteOff:t=1;break;case PitchBend:t=2;break;case ControlChange:t=3;break;default:break;}if(t>=0)mq.push({uint8_t(t),uint8_t(e.channel),e.data[0],e.data[1]});}hw.SetDacOut(DacHandle::Channel::ONE,dac1.load());hw.SetDacOut(DacHandle::Channel::TWO,dac2.load());uint32_t m=leds.load();for(int i=0;i<16;i++)hw.SetLed(i,(m>>i)&1);hw.UpdateLeds();hw.seed.SetLed(overload.load()?System::GetNow()%200<100:System::GetNow()%1000<50);System::Delay(1);}}
+static uint32_t checksum(const Saved& s){const unsigned char* p=reinterpret_cast<const unsigned char*>(&s);uint32_t h=2166136261u;for(size_t i=0;i<sizeof(s);++i)h=(h^p[i])*16777619u;return h;}
+struct Record {uint32_t magic; Saved saved; uint32_t check;};
+static void loadSD(){SdmmcHandler::Config cfg;cfg.Defaults();cfg.speed=SdmmcHandler::Speed::STANDARD;cfg.width=SdmmcHandler::BusWidth::BITS_4;sdmmc.Init(cfg);fs.Init(FatFSInterface::Config::Media::MEDIA_SD);sdReady=f_mount(&fs.GetSDFileSystem(),"/",1)==FR_OK;if(!sdReady)return;for(int i=0;i<5;i++){char path[20];std::snprintf(path,sizeof(path),"/RNG3P%d.BIN",i+1);Record rec{};UINT n=0;if(f_open(&file,path,FA_READ)==FR_OK){bool ok=f_read(&file,&rec,sizeof(rec),&n)==FR_OK;f_close(&file);if(ok&&n==sizeof(rec)&&rec.magic==0x524e4733&&rec.check==checksum(rec.saved)){auto &s=rec.saved.scene;if(s.model>=0&&s.model<7&&s.poly>=1&&s.poly<=4&&s.fx>=0&&s.fx<6&&s.exciter>=0&&s.exciter<=6&&s.source>=0&&s.source<6&&rec.saved.target>=0&&rec.saved.target<5&&rec.saved.channel>=0&&rec.saved.channel<=16)bank[i]=rec.saved;}}}}
+static void saveSD(int i){if(!sdReady){sdResult.store(2);return;}char path[20];std::snprintf(path,sizeof(path),"/RNG3P%d.BIN",i+1);Record rec{0x524e4733,sdSnapshot,checksum(sdSnapshot)};UINT n=0;bool ok=false;if(f_open(&file,path,FA_WRITE|FA_CREATE_ALWAYS)==FR_OK){ok=f_write(&file,&rec,sizeof(rec),&n)==FR_OK&&n==sizeof(rec);if(f_sync(&file)!=FR_OK)ok=false;if(f_close(&file)!=FR_OK)ok=false;}sdResult.store(ok?1:2);}
+int main(){hw.Init();hw.seed.SetAudioSampleRate(SaiHandle::Config::SampleRate::SAI_48KHZ);hw.seed.SetAudioBlockSize(24);for(auto &p:hw.pot)p.SetSampleRate(2000.f);for(auto &c:hw.cv)c.SetSampleRate(2000.f);hw.midi.StartReceive();std::memset(static_cast<void*>(&part),0,sizeof(part));std::memset(static_cast<void*>(&peace),0,sizeof(peace));new (&part) rings::Part();new (&peace) rings::StringSynthPart();part.Init(rev1);peace.Init(rev2);strummer.Init(.01f,2000.f);part.set_polyphony(1);peace.set_polyphony(1);scene.ext[0]=.3f;scene.ext[1]=.5f;scene.ext[2]=.7f;for(int i=3;i<8;i++)scene.ext[i]=.5f;for(int i=0;i<5;i++){bank[i]={scene,cvTarget,midi.channel,cvEnabled,cvZero};bank[i].scene.model=i;}loadSD();cpu.Init(48000,24);hw.seed.StartAudio(Audio);while(true){int req=sdRequest.load(std::memory_order_acquire);if(req){saveSD(req-1);sdRequest.store(0,std::memory_order_release);}hw.midi.Listen();while(hw.midi.HasEvents()){auto e=hw.midi.PopEvent();int t=-1;switch(e.type){case NoteOn:t=0;break;case NoteOff:t=1;break;case PitchBend:t=2;break;case ControlChange:t=3;break;default:break;}if(t>=0)mq.push({uint8_t(t),uint8_t(e.channel),e.data[0],e.data[1]});}hw.SetDacOut(DacHandle::Channel::ONE,dac1.load());hw.SetDacOut(DacHandle::Channel::TWO,dac2.load());uint32_t m=leds.load();for(int i=0;i<16;i++)hw.SetLed(i,(m>>i)&1);hw.UpdateLeds();hw.seed.SetLed(overload.load()?System::GetNow()%200<100:System::GetNow()%1000<50);System::Delay(1);}}
