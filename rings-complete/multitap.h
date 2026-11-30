@@ -14,7 +14,12 @@ struct Multitap {
  float modOffset[8]{},modStep[8]{},reversePhase[8]{},oldReversePhase[8]{};
  float smoothDepth=0.f,smoothWidth=1.f,smoothFb=.4f,pingBlend=0.f;
  float read(const float* b,float d) const {
-  d=fmaxf(2.f,fminf(float(N-3),d));int whole=int(d);float f=d-whole;int i=w-whole;if(i<0)i+=N;int j=i?i-1:N-1;return b[i]+f*(b[j]-b[i]);
+  d=fmaxf(2.f,fminf(float(N-3),d));int whole=int(d);float f=d-whole;int i=w-whole;if(i<0)i+=N;int j=i?i-1:N-1;if(f==0.f)return b[i];
+  // Cubic interpolation preserves more high frequency detail on modulated reads.
+  int k=i+1;if(k==N)k=0;int m=j?j-1:N-1;
+  float y0=b[k],y1=b[i],y2=b[j],y3=b[m];
+  float c1=.5f*(y2-y0),c2=y0-2.5f*y1+2.f*y2-.5f*y3,c3=.5f*(y3-y0)+1.5f*(y1-y2);
+  return ((c3*f+c2)*f+c1)*f+y1;
  }
  void Init(float* a,float* b){l=a;r=b;std::fill(l,l+N,0.f);std::fill(r,r+N,0.f);for(int i=0;i<8;i++){delays[i]=old[i]=4800.f*(i+1);pan[i]=oldPan[i]=i%2?1.f:-1.f;}}
  void Control(const float* p,int dist,bool pp,bool rev,float tempo){
@@ -33,7 +38,7 @@ struct Multitap {
   for(int i=0;i<8;i++){float u=float(i+1)/count;u=fminf(u,1.f);float exponent=.55f+2.45f*p[2];
    if(dist==1)u=powf(u,exponent);else if(dist==2)u=powf(u,1.f/exponent);else if(dist==3){float jitter=float(((i+1)*137)%97)/97.f-.5f;u=fmaxf(.02f,fminf(1.f,u+jitter*.9f*p[2]/count));}
    else u=powf(u,.75f+.5f*p[2]);
-   target[i]=fmaxf(2.f,fminf(float(N-3),total*u));tp[i]=i%2?1.f:-1.f;
+   target[i]=floorf(fmaxf(2.f,fminf(float(N-3),total*u))+.5f);tp[i]=i%2?1.f:-1.f;
   }
   bool change=count!=taps||rev!=reverse;for(int i=0;i<count;i++)if(fabsf(target[i]-delays[i])>fmaxf(8.f,delays[i]*.008f))change=true;
   if(change&&xf==0){for(int i=0;i<8;i++){old[i]=delays[i];oldPan[i]=pan[i];oldReversePhase[i]=reversePhase[i];delays[i]=target[i];pan[i]=tp[i];}oldTaps=taps;taps=count;oldReverse=reverse;reverse=rev;xf=960;}
@@ -54,8 +59,9 @@ struct Multitap {
     float d1=delay*.04f+2.f*q*window,d2=delay*.04f+2.f*q2*window;
     x=g*read(l,d1)+(1-g)*read(l,d2);y=g*read(r,d1)+(1-g)*read(r,d2);
    }else{x=read(l,delay);y=read(r,delay);}
-   float m=.5f*(x+y),s=.5f*(x-y);float p=pn[i]*smoothWidth;
-   a+=m*(1.f-.65f*p)+s*.5f;b+=m*(1.f+.65f*p)-s*.5f;
+   // Balance each stereo tap without collapsing the input to mono or cancelling opposite polarity pickups.
+   float p=pn[i]*smoothWidth;
+   a+=x*(1.f-.45f*p);b+=y*(1.f+.45f*p);
   }a/=count;b/=count;
  }
  static float limit(float x){float a=fabsf(x);if(a<=.75f)return x;float d=a-.75f;return copysignf(.75f+.25f*d/(.25f+d),x);}
