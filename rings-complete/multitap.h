@@ -10,7 +10,7 @@ struct Multitap {
  float delays[8]{},old[8]{},pan[8]{},oldPan[8]{},phase=0,rate=.5f,depth=0,width=1,fb=.4f,mix=0,freeze=0;
  bool ping=false,reverse=false,oldReverse=false;
  int distribution=0;
- float cached[8]{}; float cachedTempo=-1.f; int cachedDist=-1; bool cachedReverse=false; bool configured=false;
+ float cached[8]{}; float stableTime=0.f,stableShape=0.f,stableCount=0.f; bool controlsReady=false; float cachedTempo=-1.f; int cachedDist=-1; bool cachedReverse=false; bool configured=false;
  float modOffset[8]{},modStep[8]{},reversePhase[8]{},oldReversePhase[8]{};
  float smoothDepth=0.f,smoothWidth=1.f,smoothFb=.4f,pingBlend=0.f;
  float read(const float* b,float d) const {
@@ -18,6 +18,12 @@ struct Multitap {
  }
  void Init(float* a,float* b){l=a;r=b;std::fill(l,l+N,0.f);std::fill(r,r+N,0.f);for(int i=0;i<8;i++){delays[i]=old[i]=4800.f*(i+1);pan[i]=oldPan[i]=i%2?1.f:-1.f;}}
  void Control(const float* p,int dist,bool pp,bool rev,float tempo){
+  // Hysteresis on timing controls prevents stationary ADC noise from retriggering fades.
+  if(!controlsReady){stableTime=p[0];stableShape=p[2];stableCount=p[3];controlsReady=true;}
+  if(fabsf(p[0]-stableTime)>.012f)stableTime=p[0];
+  if(fabsf(p[2]-stableShape)>.012f)stableShape=p[2];
+  if(fabsf(p[3]-stableCount)>.035f)stableCount=p[3];
+  float v[8];for(int i=0;i<8;i++)v[i]=p[i];v[0]=stableTime;v[2]=stableShape;v[3]=stableCount;p=v;
   bool update=!configured||dist!=cachedDist||rev!=cachedReverse||tempo!=cachedTempo;
   for(int i=0;i<8;i++)if(fabsf(p[i]-cached[i])>(i==3?.025f:.006f))update=true;
   if(update&&xf==0){
@@ -52,6 +58,7 @@ struct Multitap {
    a+=m*(1.f-.65f*p)+s*.5f;b+=m*(1.f+.65f*p)-s*.5f;
   }a/=count;b/=count;
  }
+ static float limit(float x){float a=fabsf(x);if(a<=.75f)return x;float d=a-.75f;return copysignf(.75f+.25f*d/(.25f+d),x);}
  void Process(float inL,float inR,float targetMix,bool hold,float &outL,float &outR){
   phase+=rate/48000.f;if(phase>=1)phase-=1;
   for(int i=0;i<8;i++)modOffset[i]+=modStep[i];
@@ -66,8 +73,8 @@ struct Multitap {
   float loopL=l[capture],loopR=r[capture];
   float h=freeze>.9999f?1.f:freeze;
   // Bounded feedback, even for correlated taps and wide pan.
-  l[w]=fmaxf(-1.f,fminf(1.f,(1-h)*(inL+smoothFb*aa*.60f)+h*loopL));
-  r[w]=fmaxf(-1.f,fminf(1.f,(1-h)*(inR+smoothFb*bb*.60f)+h*loopR));
+  l[w]=(1-h)*limit(inL+smoothFb*aa*.60f)+h*loopL;
+  r[w]=(1-h)*limit(inR+smoothFb*bb*.60f)+h*loopR;
   if(++w==N)w=0;
   outL=inL+(a-inL)*mix;outR=inR+(b-inR)*mix;
  }
