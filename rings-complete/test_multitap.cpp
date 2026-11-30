@@ -24,5 +24,23 @@ int main(){
    assert(d.w>=0&&d.w<Multitap::N);
   }
  }
+ // Fixed settings, continuous sine, tiny ADC jitter, and multiple ring wraps.
+ Multitap steady;steady.Init(l.data(),r.data());
+ float q[8]={.7f,.5f,.5f,1.f,.5f,0.f,1.f,1.f};
+ float lastA=0,lastB=0,maxJump=0;int transitions=0;
+ for(int block=0;block<60000;block++){
+  q[0]=.7f+(block%2?.003f:-.003f);
+  steady.Control(q,0,false,false,0);
+  if(block>100&&steady.xf)++transitions;
+  for(int j=0;j<24;j++){
+   float in=.2f*std::sin(float((block*24+j)%48000)*6.2831853f*220.f/48000.f);
+   steady.Process(in,in,1.f,false,a,b);
+   if(block>10000)maxJump=std::fmax(maxJump,std::fmax(std::fabs(a-lastA),std::fabs(b-lastB)));
+   lastA=a;lastB=b;
+  }
+ }
+ assert(transitions==0);
+ assert(maxJump<.025f);
+ std::printf("Stationary delay: 1440000 samples, %d unwanted transitions, peak adjacent step %.6f\\n",transitions,maxJump);
  std::printf("Multitap host test: %llu samples, peak %.6f, finite output\n",samples,peak);
 }
