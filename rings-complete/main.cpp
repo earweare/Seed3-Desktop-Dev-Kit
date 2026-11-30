@@ -79,6 +79,9 @@ static void Audio(AudioHandle::InputBuffer in,AudioHandle::OutputBuffer out,size
   // Both ends remain reachable without crossing the old absolute value.
   float a=pickupAnchor[i],base=pickupValue[i],x=pot[i];
   float target=x>=a?base+(1.f-base)*(x-a)/fmaxf(.001f,1.f-a):base*x/fmaxf(.001f,a);
+  // Damping is an absolute performance control after intentional movement;
+  // relative pickup can compress its useful range into a few physical degrees.
+  if(page==0&&k==3)target=x;
   if(x<=.005f)target=0.f;else if(x>=.995f)target=1.f;
   target=clip(target);
   
@@ -106,6 +109,10 @@ stored[i]=true;activeSlot=i;}if(!b[j]&&prev[j]&&!stored[i]){scene=bank[i].scene;
  float *dest[4]={&patch.structure,&patch.brightness,&patch.damping,&patch.position};for(int i=0;i<4;i++){float m=mods[i].tick(scene.source,scene.ext[3],scene.ext[4],clip(env),midi.velocity);*dest[i]=clip(*dest[i]+m*(2.f*scene.ext[5+i%3]-1.f));}
  float mod=hw.cv[1].Value()*(2.f*s[2]-1.f); float pitchMod=0;
  switch(cvTarget){case 0:patch.structure=clip(patch.structure+mod);break;case 1:patch.brightness=clip(patch.brightness+mod);break;case 2:patch.damping=clip(patch.damping+mod);break;case 3:patch.position=clip(patch.position+mod);break;case 4:pitchMod=12.f*mod;break;}
+ // Expand the long-decay region across the physical course. Preserve exact endpoints.
+ float d=clip(patch.damping);
+ if(scene.model==0||scene.model==3||scene.model==6)patch.damping=d*(2.f-d);
+ else patch.damping=d; 
  positionSmooth += .015f*(patch.position-positionSmooth);patch.position=clip(positionSmooth);
  rings::PerformanceState state{};state.tonic=36.f+60.f*p[0]+fineTune(s[0]);state.note=cvEnabled?cvpitch(hw.cv[0].Value(),cvZero,0.9f+0.2f*s[1]):(midi.active?midi.note-60.f:0.f);state.fm=(cvEnabled?0.f:midi.bend)+pitchMod;state.chord=int(clip(patch.structure)*10.999f);state.velocity=cvTarget==5?clip(1.f-s[2]+s[2]*clip(hw.cv[1].Value())):(midiTrigger?midi.velocity:1.f);state.internal_exciter=!external&&(scene.exciter==0||scene.classicMix[scene.exciter]);state.internal_note=!cvEnabled;state.internal_strum=automatic&&external&&!trigger&&!cvEnabled;
  if(appliedModel!=scene.model||appliedPoly!=scene.poly||appliedFx!=scene.fx)changing=true;
