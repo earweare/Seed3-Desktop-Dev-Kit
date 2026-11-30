@@ -43,10 +43,10 @@ static void setEffectMix(float x){effectMix()=clip(x);}
 static int physicalIndex(int pg,int i){
  // Performance: VR6 output, VR8 input. SHIFT: VR6 global mix, VR8 FX character.
  // EXT: VR5 damping modulation, VR8 modulation smoothing.
- // REVERB: VR4 FX mix, VR8 injection.
+ // REVERB: VR6 FX mix, VR8 modulation depth.
  if(pg==0||pg==1){if(i==5)return 7;if(i==7)return 5;}
  if(pg==2){if(i==4)return 7;if(i==7)return 4;}
- if(pg==3){if(i==3)return 7;if(i==7)return 3;}
+ if(pg==3){if(i==5)return 7;if(i==7)return 5;}
  return i;
 }
 static void rebase(){for(auto &a:armed)a=false;pickupReset=true;}
