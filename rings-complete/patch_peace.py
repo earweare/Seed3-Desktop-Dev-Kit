@@ -168,3 +168,12 @@ edit("string_synth_part.cc", [
     desktop_velocity_[active_group_] = performance_state.velocity;"""),
  ("        envelope_values[group] * 0.25f,", "        envelope_values[group] * 0.25f * desktop_velocity_[group],")
 ])
+
+edit("string_synth_part.h", [
+ ("  void SetExternalOnly(bool enabled)", """  void SetDesktopBypass(bool enabled) { desktop_bypass_ = enabled; }
+  void SetExternalOnly(bool enabled)"""),
+ ("  bool external_only_ = false;", "  bool desktop_bypass_ = false;\n  bool external_only_ = false;")
+])
+edit("string_synth_part.cc", [
+ ("  switch (fx_type_) {", "  if (!desktop_bypass_) switch (fx_type_) {")
+])
