@@ -143,3 +143,26 @@ edit("fx/fx_engine.h", [
   bool desktop_lfo_[2]{};
   float desktop_step_[2]{}, desktop_phase_[2]{}, desktop_value_[2]{1.0f,1.0f};""")
 ])
+
+# Desktop velocity is captured per resonator voice / chord group, never on master output.
+edit("performance_state.h", [
+ ("  float tonic;", "  float velocity = 1.0f;\n  float tonic;")
+])
+edit("part.h", [
+ ("  bool voice_memory_ = false;", "  float desktop_velocity_[4]{1.f,1.f,1.f,1.f};\n  bool voice_memory_ = false;")
+])
+edit("part.cc", [
+ ("  if (performance_state.strum || !voice_valid_[active_voice_]) {", """  if (performance_state.strum) desktop_velocity_[active_voice_] = performance_state.velocity;
+  if (performance_state.strum || !voice_valid_[active_voice_]) {"""),
+ ("        out[i] += out_buffer_[i];\n        aux[i] += aux_buffer_[i];", """        out[i] += out_buffer_[i] * desktop_velocity_[voice];
+        aux[i] += aux_buffer_[i] * desktop_velocity_[voice];"""),
+ ("        destination[i] += out_buffer_[i] - aux_buffer_[i];", "        destination[i] += (out_buffer_[i] - aux_buffer_[i]) * desktop_velocity_[voice];")
+])
+edit("string_synth_part.h", [
+ ("  float desktop_attack_ = 0.0f;", "  float desktop_velocity_[4]{1.f,1.f,1.f,1.f};\n  float desktop_attack_ = 0.0f;")
+])
+edit("string_synth_part.cc", [
+ ("    envelope_flags[active_group_] = ENVELOPE_FLAG_RISING_EDGE;", """    envelope_flags[active_group_] = ENVELOPE_FLAG_RISING_EDGE;
+    desktop_velocity_[active_group_] = performance_state.velocity;"""),
+ ("        envelope_values[group] * 0.25f,", "        envelope_values[group] * 0.25f * desktop_velocity_[group],")
+])
