@@ -31,7 +31,7 @@ static CpuLoadMeter cpu; static std::atomic<bool> overload{false};
 struct Saved {Scene scene; int target, channel; bool enabled; float zero;};
 static Saved bank[5]; static Saved sdSnapshot; static std::atomic<int> sdRequest{0},sdResult{0}; static bool sdReady=false; static SdmmcHandler sdmmc; static FatFSInterface fs; static FIL file; static bool pickupReset=true; static bool prev[16]={}, armed[8]={}; static float last[8]={};
 static uint32_t pressAt[5]={}; static bool stored[5]={}; static int page=0, activeSlot=-1, appliedModel=-1, appliedPoly=-1, appliedFx=-1;
-static std::atomic<uint32_t> leds{0}; static float gain=0, wet=0, width=1, fade=1; static bool changing=false; static bool pendingTrigger=false; static float fxBlend=0.f; static bool freezeFx=false;
+static std::atomic<uint32_t> leds{0}; static float gain=0, wet=0, width=1, fade=1; static bool changing=false; static bool pendingTrigger=false; static float fxBlend=0.f; static bool freezeFx=false; static float positionSmooth=.5f;
 static float clip(float x){return fmaxf(0.f,fminf(1.f,x));}
 static float fineTune(float x){float d=2.f*x-1.f;return fabsf(d)<.025f?0.f:copysignf((fabsf(d)-.025f)/.975f,d);}
 static float audioTaper(float x){x=clip(x);return (powf(10.f,3.f*x)-1.f)/999.f;}
@@ -64,12 +64,13 @@ stored[i]=true;activeSlot=i;}if(!b[j]&&prev[j]&&!stored[i]){scene=bank[i].scene;
  float *dest[4]={&patch.structure,&patch.brightness,&patch.damping,&patch.position};for(int i=0;i<4;i++){float m=mods[i].tick(scene.source,scene.ext[3],scene.ext[4],clip(env),midi.velocity);*dest[i]=clip(*dest[i]+m*(2.f*scene.ext[5+i%3]-1.f));}
  float mod=hw.cv[1].Value()*(2.f*s[2]-1.f); float pitchMod=0;
  switch(cvTarget){case 0:patch.structure=clip(patch.structure+mod);break;case 1:patch.brightness=clip(patch.brightness+mod);break;case 2:patch.damping=clip(patch.damping+mod);break;case 3:patch.position=clip(patch.position+mod);break;case 4:pitchMod=12.f*mod;break;}
+ positionSmooth += .015f*(patch.position-positionSmooth);patch.position=clip(positionSmooth);
  rings::PerformanceState state{};state.tonic=36.f+60.f*p[0]+fineTune(s[0]);state.note=(midi.active?midi.note-60.f:0.f)+(cvEnabled?cvpitch(hw.cv[0].Value(),cvZero,0.9f+0.2f*s[1]):0.f);state.fm=midi.bend+pitchMod;state.chord=int(clip(patch.structure)*10.999f);state.internal_exciter=!external&&scene.exciter==0;state.internal_note=true;state.internal_strum=automatic&&external&&!trigger;
  if(appliedModel!=scene.model||appliedPoly!=scene.poly||appliedFx!=scene.fx)changing=true;
  if(changing&&trigger){pendingTrigger=true;trigger=false;}
  const float targetGain=audioTaper(p[7]);
  for(size_t offset=0;offset<n;offset+=24){size_t count=n-offset;if(count>24)count=24;
- if(changing&&fade<=.001f){const bool enteringPeace=scene.model==6&&appliedModel!=6;if(scene.model<6)part.set_model(static_cast<rings::ResonatorModel>(scene.model));part.set_polyphony(scene.poly);peace.set_polyphony(scene.poly);peace.set_fx(static_cast<rings::FxType>(scene.fx));appliedModel=scene.model;appliedPoly=scene.poly;appliedFx=scene.fx;changing=false;trigger=trigger||pendingTrigger||enteringPeace;pendingTrigger=false;}
+ if(changing&&fade<=.001f){const bool enteringPeace=scene.model==6&&appliedModel!=6;if(scene.model<6)part.set_model(static_cast<rings::ResonatorModel>(scene.model));if(appliedPoly!=scene.poly){part.set_polyphony(scene.poly);peace.set_polyphony(scene.poly);}peace.set_fx(static_cast<rings::FxType>(scene.fx));appliedModel=scene.model;appliedPoly=scene.poly;appliedFx=scene.fx;changing=false;trigger=trigger||pendingTrigger||enteringPeace;pendingTrigger=false;}
  state.strum=trigger; if(trigger)exc.trigger(midi.active?midi.velocity:1.f);const bool explicitTrigger=trigger; if(trigger)state.internal_strum=false; trigger=false;
  for(size_t i=0;i<count;i++){float l=in[0][offset+i],r=in[1][offset+i];input[i]=external?((left&&!right)?l:((right&&!left)?r:.5f*(l+r)))*2.f*p[5]:0.f;}
  if(!external&&scene.exciter&&appliedModel<6){float hz=440.f*powf(2.f,(state.tonic+state.note+state.fm-69.f)/12.f);for(size_t i=0;i<count;i++)input[i]=exc.process(scene.exciter,scene.ext[0],scene.ext[1],hz,midi.count>0)*scene.ext[2];}
