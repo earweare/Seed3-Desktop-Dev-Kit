@@ -55,8 +55,8 @@ struct Multitap {
   smoothDepth+=.025f*(depth-smoothDepth);
   if(depth==0.f&&smoothDepth<.0001f){smoothDepth=0.f;for(int i=0;i<8;i++){modStep[i]=-modOffset[i]/24.f;}}else for(int i=0;i<8;i++){float target=smoothDepth*sinf(6.2831853f*(phase+rate*24.f/48000.f+float(i)/8.f));modStep[i]=(target-modOffset[i])/24.f;}
  }
- void bank(const float* d,const float* pn,int count,bool rev,float* rp,float &a,float &b){
-  a=b=0;for(int i=0;i<count;i++){float delay=d[i]+modOffset[i];
+ void bank(const float* d,const float* pn,int count,bool rev,float* rp,float &a,float &b,float &returnL,float &returnR){
+  a=b=0;returnL=returnR=0;for(int i=0;i<count;i++){float delay=d[i]+modOffset[i];
    float x,y;
    if(rev){ // overlapping reverse grains, read heads move backwards at unit speed
     float window=fmaxf(64.f,d[i]*.48f);
@@ -69,7 +69,12 @@ struct Multitap {
    // Balance each stereo tap without collapsing the input to mono or cancelling opposite polarity pickups.
    float p=pn[i]*smoothWidth;
    a+=x*(1.f-.45f*p);b+=y*(1.f+.45f*p);
-  }a/=count;b/=count;
+   returnL+=x;returnR+=y;
+  }
+  // Energy-normalized wet output: isolated echoes are louder than with 1/N.
+  // Feedback retains a separate bounded average, independent of wet gain.
+  const float wetNorm=1.f/sqrtf(float(count));a*=wetNorm;b*=wetNorm;
+  returnL/=count;returnR/=count;
  }
  static float limit(float x){float a=fabsf(x);if(a<=.75f)return x;float d=a-.75f;return copysignf(.75f+.25f*d/(.25f+d),x);}
  void Process(float inL,float inR,float targetMix,bool hold,float &outL,float &outR){
@@ -79,15 +84,15 @@ struct Multitap {
   if(hold&&!wasHeld){holdLength=int(fmaxf(2.f,fminf(float(N-3),delays[taps-1])));}
   wasHeld=hold;
   freeze+=.0008f*((hold?1.f:0.f)-freeze);mix+=.002f*(targetMix-mix);
-  float a,b;bank(delays,pan,taps,reverse,reversePhase,a,b);
-  if(xf){float x,y;bank(old,oldPan,oldTaps,oldReverse,oldReversePhase,x,y);float t=1.f-float(xf-1)/float(xfLength-1);t=t*t*t*(10.f+t*(-15.f+6.f*t));a=x+(a-x)*t;b=y+(b-y)*t;--xf;}
-  float aa=a+(b-a)*pingBlend,bb=b+(a-b)*pingBlend;
+  float a,b,retL,retR;bank(delays,pan,taps,reverse,reversePhase,a,b,retL,retR);
+  if(xf){float x,y,rl,rr;bank(old,oldPan,oldTaps,oldReverse,oldReversePhase,x,y,rl,rr);float t=1.f-float(xf-1)/float(xfLength-1);t=t*t*t*(10.f+t*(-15.f+6.f*t));a=x+(a-x)*t;b=y+(b-y)*t;retL=rl+(retL-rl)*t;retR=rr+(retR-rr)*t;--xf;}
+  float aa=retL+(retR-retL)*pingBlend,bb=retR+(retL-retR)*pingBlend;
   int capture=w-holdLength;if(capture<0)capture+=N;
   float loopL=l[capture],loopR=r[capture];
   float h=freeze>.9999f?1.f:freeze;
   // Bounded feedback, even for correlated taps and wide pan.
-  l[w]=(1-h)*limit(inL+smoothFb*aa*.60f)+h*loopL;
-  r[w]=(1-h)*limit(inR+smoothFb*bb*.60f)+h*loopR;
+  l[w]=(1-h)*limit(inL+smoothFb*aa*.92f)+h*loopL;
+  r[w]=(1-h)*limit(inR+smoothFb*bb*.92f)+h*loopR;
   if(++w==N)w=0;
   outL=inL+(a-inL)*mix;outR=inR+(b-inR)*mix;
  }
