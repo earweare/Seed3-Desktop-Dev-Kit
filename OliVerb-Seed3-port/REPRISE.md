@@ -1,6 +1,6 @@
 # Reprise — OliVerb Seed3 0.1.0
 
-Date de reprise : 5 décembre 2026. Statut : prototype DSP validé sur hôte, compilation ARM et écoute matérielle à valider.
+Date de reprise : 5 décembre 2026. Statut : tests hôte et compilation ARM réussis ; écoute et charge CPU matérielles à valider. Voir la livraison en fin de document.
 
 ## Intention à préserver
 
@@ -46,3 +46,18 @@ Le 5 décembre, `bash tests/run.sh` a été exécuté à nouveau : PASS sur 20 p
 ## Limites à garder visibles
 
 Rings : les presets ne mémorisent pas encore OliVerb, le tank suspendu à la désactivation reprend à la réactivation (pas de garantie de queue naturelle). Standalone : pas de MIDI/CV1 ni presets persistants, CV2 à calibrer. Le routage multiphonique propre à BOIDSPAT ne fait pas partie de cette adaptation stéréo. Toute modification du mapping ou du DSP doit être documentée séparément.
+
+## Reprise suivante — livraison ARM du 5 décembre 2026
+
+**Deux binaires ARM compilés et vérifiés par SHA-256, non validés sur matériel.**
+Le commit de compilation est `0a8011d1153581945544537f28ff3a3406d62033` ; il ajoute seulement le workflow `.github/workflows/oliverb-seed3-arm.yml`. Aucune modification du DSP, des mappings ou de Rings Complete. Le blob DSP partagé reste `f2bab47ad68f1300a2dc67b3e67100ba56c8e880`.
+
+- [Run CI de référence](https://github.com/earweare/Seed3-Desktop-Dev-Kit/actions/runs/47570194616).
+- [Standalone ARM, journaux et SHA256](https://github.com/earweare/Seed3-Desktop-Dev-Kit/actions/runs/47570194616/artifacts/15953736265) : 123248 octets, SHA256 `1e73f2f6115220725d7f7bcf8957416fcb0e3ddb4274d11309ad3dc6cb7e70c5`.
+- [Rings + OliVerb ARM, journaux et SHA256](https://github.com/earweare/Seed3-Desktop-Dev-Kit/actions/runs/47570194616/artifacts/15954276195) : 215076 octets, SHA256 `4d42bc3f06a04685713202c0889933266dd2d0f0cf519709c7d2114a20c7f8fa`.
+- [Tests hôte et sanitizers](https://github.com/earweare/Seed3-Desktop-Dev-Kit/actions/runs/47570194616/artifacts/15954415308) : PASS, 38 valeurs JS avec erreur 0, stress 480000 échantillons, crête 0,92 ; ASan/UBSan PASS. Tests historiques multitap de Rings exécutés avec succès : 1440000 échantillons stationnaires, aucune transition indésirable ; stress 1200000 échantillons, crête 0,827094.
+- Compilateur ARM GNU 13.2.1, Cortex-M7 hard-float fpv5-d16, BOOT_SRAM. Standalone : SRAM 25,07 %, SDRAM 420 Kio. Rings : SRAM 43,76 %, SDRAM 4513912 octets.
+- Dépendances observées : libDaisy Standalone `03fa8c517bb8e81d2f4a26245b28b822d0197afd` ; stmlib Rings `e3bd7c9cc00e4364166f9905c0509b6ffd0535ec`. Le script Rings efface sa copie temporaire sans recopier son BUILD.txt interne : SHAs libDaisy et eurorack Rings à capturer avant de figer les dépendances. Les scripts ne sont pas encore verrouillés.
+- Avertissements de compilation non bloquants (indentation, attribut d'interruption/FPU libDaisy, stubs newlib, typedefs stmlib). À auditer, ne pas les confondre avec une validation matérielle.
+
+Prochaine étape : confirmer le bootloader BOOT_SRAM et tester d'abord Standalone sur le Dev Kit à faible niveau ; mesurer charge CPU, puis comparer l'écoute avec BOIDSPAT 0.3.1. Tester ensuite Rings + OliVerb (SHIFT+S13, S14), en particulier polyphonie 4, freeze, pitch, transitions et contrôle CV. Garder les binaires archivés localement car les artefacts CI expirent. Ne pas substituer le DSP ni déclarer l'identité sonore WASM ou l'absence de régression matérielle sans mesure/écoute.
