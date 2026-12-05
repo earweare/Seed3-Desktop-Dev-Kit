@@ -1,0 +1,70 @@
+name: OliVerb Seed3 ARM
+on:
+  push:
+    branches: [oliverb-seed3-0.1.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: OliVerb-Seed3-port
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reference tests
+        run: |
+          set -o pipefail
+          mkdir -p livraison
+          bash tests/run.sh 2>&1 | tee livraison/HOST.txt
+      - name: Sanitizers
+        run: |
+          set -o pipefail
+          for name in test test_dynamic; do
+            g++ -std=c++14 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie "tests/$name.cpp" -o "/tmp/$name"
+            "/tmp/$name" || exit 1
+          done 2>&1 | tee livraison/SANITIZERS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: OliVerb-host-tests
+          path: OliVerb-Seed3-port/livraison/*.txt
+  arm:
+    needs: host
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [standalone, rings]
+    defaults:
+      run:
+        working-directory: OliVerb-Seed3-port
+    steps:
+      - uses: actions/checkout@v4
+      - name: ARM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+      - name: Build firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p livraison
+          { git rev-parse HEAD; arm-none-eabi-g++ --version; git hash-object common/oliverb.h; } > livraison/BUILD.txt
+          bash -x "${{ matrix.firmware }}/build.sh" 2>&1 | tee livraison/ARM.log
+          if [[ "${{ matrix.firmware }}" == standalone ]]; then
+            git -C deps/libDaisy rev-parse HEAD >> livraison/BUILD.txt
+            git -C deps/libDaisy submodule status --recursive >> livraison/BUILD.txt
+            test -s livraison/OliVerb-Standalone-0.1.0.bin
+            arm-none-eabi-size standalone/build/*.elf >> livraison/BUILD.txt
+          else
+            test -s livraison/Rings-OliVerb-0.1.0.bin
+          fi
+          (cd livraison; sha256sum *.bin > SHA256.txt)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: OliVerb-${{ matrix.firmware }}-ARM
+          path: OliVerb-Seed3-port/livraison/
+          if-no-files-found: warn
