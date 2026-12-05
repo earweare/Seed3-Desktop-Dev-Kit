@@ -1,0 +1,6 @@
+SDRAM = 430080 bytes
+JS reference: max absolute error = 0 (20 values)
+Stress: peak 0.92000000
+PASS
+Dynamic JS reference: max absolute error = 0 (18 values)
+PASS
