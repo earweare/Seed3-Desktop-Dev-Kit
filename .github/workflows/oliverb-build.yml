@@ -1,0 +1,29 @@
+name: OliVerb Seed3 ARM
+on:
+  push:
+    branches: [oliverb-seed3-0.1.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [standalone, rings]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+      - run: bash tests/run.sh
+        working-directory: OliVerb-Seed3-port
+      - run: bash ${{ matrix.target }}/build.sh
+        working-directory: OliVerb-Seed3-port
+      - run: sha256sum *.bin > SHA256.txt
+        working-directory: OliVerb-Seed3-port/livraison
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OliVerb-${{ matrix.target }}-ARM
+          path: OliVerb-Seed3-port/livraison/
+          if-no-files-found: error
+          retention-days: 30
