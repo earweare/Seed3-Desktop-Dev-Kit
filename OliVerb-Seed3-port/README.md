@@ -8,7 +8,7 @@ Deux firmwares pour Daisy Seed3 / Desktop Dev Kit, un seul moteur DSP, **OliVerb
 - 20 valeurs d'une réponse impulsionnelle et 18 valeurs d'un scénario dynamique pitch/freeze/absorption: erreur absolue maximale mesurée 0 sur l'hôte. Ces tests échantillonnent la réponse; ils ne constituent pas une preuve d'identité sur tous les échantillons ou avec le WASM.
 - 480 000 échantillons de stress (decay maximal, pitch ±24, freeze, modulation extrême): sorties finies, crête 0,92.
 - Mémoire des lignes 430 080 octets = 420 Kio à 48 kHz, allouée statiquement en SDRAM. Aucune allocation dans le callback.
-- Interfaces matérielles préparées sur les mêmes appels `desktop_devkit.h` que Rings Complete. Les points d'insertion de la rustine Rings ont été vérifiés dans la révision GitHub exacte. **Pas de compilation ARM, pas de test sur Seed3, pas de fichier .bin livré dans cette archive.**
+- Interfaces matérielles préparées sur les mêmes appels `desktop_devkit.h` que Rings Complete. Les points d'insertion de la rustine Rings ont été vérifiés dans la révision GitHub exacte. **Compilation ARM réussie le 5 décembre 2026 pour les deux firmwares.** Les tests hôte et sanitizers ont été rejoués avec succès. Les binaires et leurs empreintes sont accessibles dans [le dossier de reprise](REPRISE.md#reprise-suivante--livraison-arm-du-5-décembre-2026). Pas encore de test physique sur Seed3 ni de certification d'identité sonore avec le WASM.
 
 ## Deux versions
 
